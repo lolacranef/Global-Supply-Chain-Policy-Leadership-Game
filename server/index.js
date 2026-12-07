@@ -1,13 +1,15 @@
-// HTTP static server + WebSocket game server.
+// HTTP static server + WebSocket game server (server mode).
 //   npm start            -> http://localhost:3000
 //   PORT=8080 npm start  -> custom port
+// The same client also runs on static hosting (GitHub Pages) in peer-to-peer
+// mode, where the host's browser runs the Hub instead of this server.
 
 import http from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { Room, GameError, makeRoomCode } from './game.js';
+import { Hub } from '../shared/hub.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STATIC_DIRS = { '/shared/': path.join(ROOT, 'shared'), '/': path.join(ROOT, 'public') };
@@ -22,7 +24,11 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
+  '.map': 'application/json; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
 };
+
+const hub = new Hub();
 
 // ---------- static files ----------
 
@@ -30,7 +36,7 @@ async function serveStatic(req, res) {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/healthz') {
     res.writeHead(200, { 'content-type': 'text/plain' });
-    return res.end(`ok ${rooms.size} rooms`);
+    return res.end(`ok ${hub.rooms.size} rooms`);
   }
   const prefix = url.pathname.startsWith('/shared/') ? '/shared/' : '/';
   const base = STATIC_DIRS[prefix];
@@ -63,94 +69,17 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// ---------- rooms ----------
-
-/** @type {Map<string, Room>} */
-const rooms = new Map();
-/** @type {Map<string, Set<import('ws').WebSocket>>} room code -> sockets */
-const sockets = new Map();
-
-function broadcast(room) {
-  for (const ws of sockets.get(room.code) ?? []) {
-    if (ws.readyState === ws.OPEN && ws.playerId) {
-      ws.send(JSON.stringify({ type: 'state', state: room.snapshotFor(ws.playerId) }));
-    }
-  }
-}
-
-function createRoom() {
-  const code = makeRoomCode(new Set(rooms.keys()));
-  const room = new Room(code, { onChange: () => broadcast(room) });
-  rooms.set(code, room);
-  sockets.set(code, new Set());
-  return room;
-}
-
-function attach(ws, room, player) {
-  ws.roomCode = room.code;
-  ws.playerId = player.id;
-  sockets.get(room.code).add(ws);
-  ws.send(JSON.stringify({ type: 'joined', code: room.code, playerId: player.id, token: player.token }));
-}
-
-function detach(ws) {
-  const room = rooms.get(ws.roomCode);
-  if (!room) return;
-  sockets.get(room.code)?.delete(ws);
-  // Only mark offline if this player has no other live socket (e.g. a second tab).
-  const stillHere = [...(sockets.get(room.code) ?? [])].some((s) => s.playerId === ws.playerId);
-  if (!stillHere) room.disconnect(ws.playerId);
-  broadcast(room);
-}
-
-const handlers = {
-  create(ws, msg) {
-    const room = createRoom();
-    const player = room.addPlayer(msg.name);
-    attach(ws, room, player);
-    return room;
-  },
-  join(ws, msg) {
-    const room = rooms.get(String(msg.code || '').toUpperCase().trim());
-    if (!room) throw new GameError('No room with that code.');
-    const player = room.addPlayer(msg.name);
-    attach(ws, room, player);
-    return room;
-  },
-  resume(ws, msg) {
-    const room = rooms.get(String(msg.code || '').toUpperCase());
-    const player = room?.resume(String(msg.token || ''));
-    if (!player) {
-      ws.send(JSON.stringify({ type: 'resume-failed' }));
-      return null;
-    }
-    attach(ws, room, player);
-    return room;
-  },
-  settings: (ws, msg, room) => room.updateSettings(ws.playerId, msg.patch),
-  start: (ws, msg, room) => room.start(ws.playerId),
-  submit: (ws, msg, room) => room.submit(ws.playerId, msg.choice, msg.confidence),
-  unsubmit: (ws, msg, room) => room.unsubmit(ws.playerId),
-  reveal: (ws, msg, room) => room.forceReveal(ws.playerId),
-  next: (ws, msg, room) => room.next(ws.playerId),
-  lobby: (ws, msg, room) => room.backToLobby(ws.playerId),
-  leave(ws, msg, room) {
-    room.leave(ws.playerId);
-    sockets.get(room.code)?.delete(ws);
-    ws.roomCode = ws.playerId = undefined;
-    ws.send(JSON.stringify({ type: 'left' }));
-    return room;
-  },
-};
-
-const ENTRY = new Set(['create', 'join', 'resume']);
+// ---------- WebSocket ----------
 
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4 * 1024 });
 
 wss.on('connection', (ws) => {
   ws.isAlive = true;
   ws.on('pong', () => (ws.isAlive = true));
-
+  const conn = {
+    send: (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj)),
+  };
+  const link = hub.connect(conn);
   ws.on('message', (raw) => {
     let msg;
     try {
@@ -158,27 +87,9 @@ wss.on('connection', (ws) => {
     } catch {
       return;
     }
-    const handler = handlers[msg?.type];
-    if (!handler) return;
-    try {
-      let room;
-      if (ENTRY.has(msg.type)) {
-        if (ws.roomCode) detach(ws);
-        room = handler(ws, msg);
-      } else {
-        room = rooms.get(ws.roomCode);
-        if (!room || !ws.playerId) throw new GameError('Join a room first.');
-        handler(ws, msg, room);
-      }
-      if (room) broadcast(room);
-    } catch (err) {
-      const message = err instanceof GameError ? err.message : 'Something went wrong.';
-      if (!(err instanceof GameError)) console.error(err);
-      ws.send(JSON.stringify({ type: 'error', message }));
-    }
+    link.message(msg);
   });
-
-  ws.on('close', () => detach(ws));
+  ws.on('close', () => link.close());
 });
 
 // Heartbeat to drop dead connections, and sweep idle rooms.
@@ -191,14 +102,7 @@ setInterval(() => {
     ws.isAlive = false;
     ws.ping();
   }
-  const now = Date.now();
-  for (const [code, room] of rooms) {
-    if (room.connectedCount() === 0 && now - room.lastActivity > ROOM_IDLE_MS) {
-      clearTimeout(room.timer);
-      rooms.delete(code);
-      sockets.delete(code);
-    }
-  }
+  hub.sweep(ROOM_IDLE_MS);
 }, 30_000).unref();
 
 server.listen(PORT, () => {

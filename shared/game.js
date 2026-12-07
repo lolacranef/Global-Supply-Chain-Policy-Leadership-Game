@@ -1,14 +1,14 @@
-// Room / game state machine. Transport-agnostic: the WebSocket layer in
-// server/index.js calls these methods and broadcasts snapshotFor(playerId).
+// Room / game state machine. Transport-agnostic and browser-safe: it runs inside
+// the Node server (server/index.js) and, in peer-to-peer mode, inside the host's
+// browser. shared/hub.js wires it to connections.
 //
 // Phases: lobby -> forecast -> reveal -> forecast -> ... -> final -> (lobby)
 
-import { randomBytes, randomUUID } from 'node:crypto';
 import {
   LETTERS, CONFIDENCES, adjustedOdds, applyEffects, drawOutcome, initialMeters,
   scoreForecast, scoreVector, grade, isPlayable,
-} from '../shared/engine.js';
-import { LEADERS, getLeader } from '../shared/leaders/index.js';
+} from './engine.js';
+import { LEADERS, getLeader } from './leaders/index.js';
 
 export const MAX_PLAYERS = 40;
 export const TIMER_CHOICES = [0, 45, 60, 90, 120, 180]; // 0 = no timer, host reveals
@@ -17,7 +17,21 @@ const BOT_CONFIDENCE = 40; // best fixed confidence per the Monte Carlo study
 
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 
-export function makeRoomCode(taken) {
+function randomBytes(n) {
+  return globalThis.crypto.getRandomValues(new Uint8Array(n));
+}
+
+// crypto.randomUUID needs a secure context; fall back to getRandomValues elsewhere.
+function randomUUID() {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  const b = randomBytes(16);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const hex = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export function makeRoomCode(taken = new Set()) {
   for (let tries = 0; tries < 1000; tries++) {
     const bytes = randomBytes(4);
     const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
@@ -215,17 +229,23 @@ export class Room {
       submissions: new Map(),
       deadline: timerSec ? this.now() + timerSec * 1000 : null,
     };
-    clearTimeout(this.timer);
-    if (timerSec) {
-      this.timer = setTimeout(() => {
-        if (this.phase === 'forecast' && this.roundIndex === i) {
-          this.resolve();
-          this.onChange();
-        }
-      }, timerSec * 1000);
-      this.timer.unref?.();
-    }
+    this.scheduleTimer();
     this.touch();
+  }
+
+  scheduleTimer() {
+    clearTimeout(this.timer);
+    this.timer = null;
+    const deadline = this.current?.deadline;
+    if (this.phase !== 'forecast' || !deadline) return;
+    const round = this.roundIndex;
+    this.timer = setTimeout(() => {
+      if (this.phase === 'forecast' && this.roundIndex === round) {
+        this.resolve();
+        this.onChange();
+      }
+    }, Math.max(0, deadline - this.now()));
+    this.timer.unref?.();
   }
 
   submit(playerId, choice, confidence) {
@@ -325,6 +345,48 @@ export class Room {
     this.phase = 'lobby';
     this.resetGame();
     this.touch();
+  }
+
+  // ---------- persistence (lets a P2P host survive a page refresh) ----------
+
+  toJSON() {
+    return {
+      v: 1,
+      code: this.code,
+      players: [...this.players.values()],
+      hostId: this.hostId,
+      settings: this.settings,
+      phase: this.phase,
+      order: this.order,
+      roundIndex: this.roundIndex,
+      meters: this.meters,
+      current: this.current && { ...this.current, submissions: [...this.current.submissions] },
+      lastReveal: this.lastReveal,
+      history: this.history,
+      bot: this.bot,
+      lastActivity: this.lastActivity,
+    };
+  }
+
+  static fromJSON(data, hooks = {}) {
+    if (data?.v !== 1) throw new Error('Unsupported saved room');
+    const room = new Room(data.code, hooks);
+    room.players = new Map(data.players.map((p) => [p.id, { ...p, connected: false }]));
+    room.hostId = data.hostId;
+    if (getLeader(data.settings.leaderId)) room.settings = data.settings;
+    Object.assign(room, {
+      phase: data.phase,
+      order: data.order,
+      roundIndex: data.roundIndex,
+      meters: data.meters,
+      current: data.current && { ...data.current, submissions: new Map(data.current.submissions) },
+      lastReveal: data.lastReveal,
+      history: data.history,
+      bot: data.bot,
+      lastActivity: data.lastActivity,
+    });
+    room.scheduleTimer();
+    return room;
   }
 
   // ---------- views ----------

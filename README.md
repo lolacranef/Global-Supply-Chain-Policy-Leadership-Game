@@ -4,9 +4,22 @@
 
 > Hypothetical decision simulation built from open-source leadership profiles. Scenarios, probabilities and effects are illustrative analytic judgments, not predictions of real events.
 
-## Quick start
+## Play online
 
-Requires Node.js 18 or later.
+**https://lolacranef.github.io/Global-Supply-Chain-Policy-Leadership-Game/**
+
+One person clicks **Create a room** and shares the 4-letter code or the invite link. Nothing needs to be installed.
+
+On GitHub Pages the game runs **peer-to-peer**. The browser tab of the person who created the room runs the game, and other players connect to it directly over WebRTC. That has two consequences:
+
+- **The host must keep their tab open** until the game ends. If it closes or refreshes, the game pauses. Reopening the page in the same browser restores the room, and everyone reconnects automatically. Players who lose their own connection also rejoin automatically.
+- **The host's browser holds every forecast** before the reveal. That's fine for classes and teams, but a determined host could peek using developer tools. For competitive play, run the Node server.
+
+The free public [PeerJS](https://peerjs.com) broker (0.peerjs.com) only introduces browsers to each other; game traffic doesn't pass through it. Some strict school or office networks block direct connections. PeerJS falls back to its public TURN relay, and you can add your own broker or TURN server in [public/config.js](public/config.js).
+
+## Run your own server
+
+Requires Node.js 20 or later.
 
 ```bash
 npm install
@@ -18,6 +31,8 @@ npm start          # http://localhost:3000
 3. The host picks a leader profile and the settings, then starts the game.
 
 To play across a local network, have teammates open `http://<your-computer's-IP>:3000`. To play over the internet, deploy it (see [Deploying](#deploying)).
+
+The client detects which mode to use: if the Node server answers `/healthz`, it uses WebSockets to that server; otherwise it uses peer-to-peer. Add `?mode=p2p` or `?mode=server` to the URL to force one.
 
 ## How a round works
 
@@ -100,31 +115,38 @@ This reports risk probabilities, the ending world-state distribution, the simula
 npm test
 ```
 
-The tests check that the baseline odds match the design document, that scoring matches the documented strategy table, that every profile has a valid schema, and the room logic: host permissions, hidden picks, auto-reveal, disconnects, reconnection and meter carry-over.
+The tests check that the baseline odds match the design document, that scoring matches the documented strategy table, that every profile has a valid schema, and the room logic: host permissions, hidden picks, auto-reveal, disconnects, reconnection, meter carry-over, the message hub, and saving and restoring a room mid-round (which is how a P2P host survives a refresh).
 
 ## Project layout
 
 ```
-server/index.js        HTTP static server + WebSocket endpoint (/ws)
-server/game.js         Room state machine: lobby → forecast → reveal → final
+server/index.js        Node server mode: static files + WebSocket endpoint (/ws)
+shared/game.js         Room state machine: lobby → forecast → reveal → final
+shared/hub.js          Routes protocol messages between connections and rooms
 shared/engine.js       Odds, effects, scoring, grading (used by server, client and sim)
 shared/leaders/        One file per leader profile, plus TEMPLATE.md
 public/                Browser client (vanilla JS, no build step)
+public/net.js          Transports: WebSocket (server mode), P2P host, P2P guest
+public/config.js       PeerJS broker / TURN settings for P2P mode
+public/vendor/         PeerJS 1.5.5 (MIT)
+.github/workflows/     Tests, then deploys public/ + shared/ to GitHub Pages
 sim/montecarlo.js      Monte Carlo CLI
 test/                  node:test suites
 docs/                  Design documents
 ```
 
-The server is authoritative. Outcomes are drawn on the server, and other players' picks are never sent to a client before the reveal.
+Whichever side runs the hub is authoritative: the Node server, or the host's browser in P2P mode. Outcomes are drawn there, and other players' picks are never sent to a guest before the reveal. Both modes run the same `shared/game.js` and `shared/hub.js`.
 
 ## Deploying
 
-This app needs a long-running Node process for WebSockets, so it can't run on GitHub Pages.
+**GitHub Pages (peer-to-peer):** every push to `main` runs the tests and publishes `public/` and `shared/` through [.github/workflows/pages.yml](.github/workflows/pages.yml). In Settings → Pages, the source must be set to **GitHub Actions**.
+
+**A Node host (server mode)** gives you a referee that no player controls, and rooms that survive the host closing a tab:
 
 - **Render:** New → Blueprint → select this repo. `render.yaml` is included. The free plan sleeps when idle, so the first visit can take about 30 seconds.
 - **Railway, Fly.io or any VPS:** run `npm ci && npm start`. The app respects `PORT` and exposes a health check at `/healthz`.
 
-Rooms are kept in memory. A restart ends any game in progress, and rooms with no connected players are removed after two hours.
+In server mode, rooms are kept in memory. A restart ends any game in progress, and rooms with no connected players are removed after two hours.
 
 ## Limitations
 

@@ -1,4 +1,5 @@
-import { LETTERS, scoreForecast, isHot } from '/shared/engine.js';
+import { LETTERS, scoreForecast, isHot } from './shared/engine.js';
+import { detectMode, ServerTransport, HostTransport, GuestTransport } from './net.js';
 
 // ---------- tiny DOM helper ----------
 function h(tag, attrs = {}, ...children) {
@@ -36,48 +37,119 @@ const session = {
 };
 
 // ---------- connection ----------
-let ws = null;
+// mode: 'server' (Node server, WebSocket) or 'p2p' (static hosting: the host's browser runs the room).
+let mode = null;
+let net = null;
 let connected = false;
+let connText = '';
 let state = null;
 let clockOffset = 0;
-let retry = 0;
-let pending = null; // message to send once the socket opens
 let draft = { key: null, choice: null, confidence: null };
 
-function connect() {
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.addEventListener('open', () => {
-    connected = true;
-    retry = 0;
-    const s = session.get();
-    if (pending) {
-      ws.send(JSON.stringify(pending));
-      pending = null;
-    } else if (s) {
-      ws.send(JSON.stringify({ type: 'resume', code: s.code, token: s.token }));
-    }
-    renderTopbar();
-  });
-  ws.addEventListener('message', (ev) => onMessage(JSON.parse(ev.data)));
-  ws.addEventListener('close', () => {
-    connected = false;
-    renderTopbar();
-    const delay = Math.min(8000, 500 * 2 ** retry++);
-    setTimeout(connect, delay);
-  });
+const isP2PHost = () => net instanceof HostTransport;
+
+function callbacks() {
+  return {
+    onMessage,
+    onStatus: (ok, text = '') => {
+      connected = ok;
+      connText = text;
+      renderTopbar();
+    },
+    onFatal: (text) => {
+      net = null;
+      connected = false;
+      session.clear();
+      state = null;
+      setRoomInUrl(null);
+      render();
+      toast(text, true);
+    },
+  };
 }
 
 function send(msg) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
-  else pending = msg;
+  if (net) net.send(msg);
+  else toast('Not connected yet', true);
 }
+
+function setRoomInUrl(code) {
+  const params = new URLSearchParams(location.search);
+  if (code) params.set('room', code);
+  else params.delete('room');
+  const q = params.toString();
+  history.replaceState(null, '', `${location.pathname}${q ? `?${q}` : ''}`);
+}
+
+function inviteUrl() {
+  const params = new URLSearchParams(location.search);
+  params.set('room', state.code);
+  return `${location.origin}${location.pathname}?${params}`;
+}
+
+function createRoom(name) {
+  if (mode === 'server') return send({ type: 'create', name });
+  net?.close();
+  net = new HostTransport(callbacks());
+  connText = 'Opening your room…';
+  renderTopbar();
+  net.create(name).catch(() => {
+    net = null;
+    toast('Could not open a room. Check your internet connection and try again.', true);
+  });
+}
+
+function joinRoom(name, code) {
+  if (mode === 'server') return send({ type: 'join', name, code });
+  net?.close();
+  net = new GuestTransport({ code, hello: { type: 'join', name, code }, ...callbacks() });
+}
+
+function leaveRoom() {
+  if (mode === 'server') return send({ type: 'leave' });
+  if (isP2PHost() && state?.players.length > 1 && !confirm('Close the room for everyone?')) return;
+  if (!isP2PHost()) net?.send({ type: 'leave' });
+  net?.close();
+  net = null;
+  session.clear();
+  state = null;
+  setRoomInUrl(null);
+  render();
+}
+
+async function boot() {
+  mode = await detectMode();
+  const s = session.get();
+  if (mode === 'server') {
+    net = new ServerTransport(callbacks());
+    net.onOpen = () => {
+      const cur = session.get();
+      if (cur?.mode === 'server') net.send({ type: 'resume', code: cur.code, token: cur.token });
+    };
+  } else if (s?.mode === 'p2p' && s.role === 'host' && HostTransport.savedRoom()) {
+    net = new HostTransport(callbacks());
+    net.restore(s.token).catch(() => callbacks().onFatal('Could not re-open your room.'));
+  } else if (s?.mode === 'p2p' && s.role === 'guest') {
+    net = new GuestTransport({ code: s.code, hello: { type: 'resume', code: s.code, token: s.token }, ...callbacks() });
+  } else {
+    session.clear();
+  }
+  render();
+}
+
+// Hosts: warn before closing the tab mid-game, since the room lives in this tab.
+window.addEventListener('beforeunload', (e) => {
+  if (isP2PHost() && net.inGame) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 function onMessage(msg) {
   switch (msg.type) {
     case 'joined':
-      session.set({ code: msg.code, token: msg.token });
-      history.replaceState(null, '', `?room=${msg.code}`);
+      session.set({ mode, role: mode === 'server' ? 'player' : isP2PHost() ? 'host' : 'guest', code: msg.code, token: msg.token });
+      setRoomInUrl(msg.code);
       break;
     case 'state':
       clockOffset = msg.state.serverNow - Date.now();
@@ -85,14 +157,17 @@ function onMessage(msg) {
       render();
       break;
     case 'resume-failed':
+      if (mode === 'p2p') net = null;
       session.clear();
       state = null;
+      setRoomInUrl(null);
       render();
+      toast('That game is no longer available.', true);
       break;
     case 'left':
       session.clear();
       state = null;
-      history.replaceState(null, '', location.pathname);
+      setRoomInUrl(null);
       render();
       break;
     case 'error':
@@ -115,13 +190,22 @@ function render() {
   renderTopbar();
   $app.replaceChildren();
   if (!state) return $app.append(renderHome());
+  $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected, style: 'margin-bottom:16px' }, connText || 'Reconnecting…'));
   const view = { lobby: renderLobby, forecast: renderRound, reveal: renderRound, final: renderFinal }[state.phase];
   $app.append(view());
 }
 
 function renderTopbar() {
   const banner = document.getElementById('conn-banner');
-  if (banner) banner.hidden = connected;
+  if (banner) {
+    banner.hidden = !connText && (connected || mode !== 'server');
+    banner.textContent = connText || 'Connecting to the game server…';
+  }
+  const roomBanner = document.getElementById('room-conn-banner');
+  if (roomBanner) {
+    roomBanner.hidden = connected;
+    roomBanner.textContent = connText || 'Reconnecting…';
+  }
   $topRight.replaceChildren(...[
     state
       ? h('button', {
@@ -129,12 +213,13 @@ function renderTopbar() {
           onclick: () => copyInvite(),
         }, state.code)
       : null,
-    h('span', { class: `conn-dot${connected ? '' : ' off'}`, title: connected ? 'Connected' : 'Reconnecting…' }),
+    mode === 'p2p' ? h('span', { class: 'small', title: 'Peer-to-peer: the host’s browser runs the room' }, 'P2P') : null,
+    h('span', { class: `conn-dot${connected ? '' : ' off'}`, title: connected ? 'Connected' : connText || 'Not connected' }),
   ].filter(Boolean));
 }
 
 function copyInvite() {
-  const url = `${location.origin}/?room=${state.code}`;
+  const url = inviteUrl();
   navigator.clipboard?.writeText(url).then(
     () => toast('Invite link copied'),
     () => toast(url),
@@ -158,13 +243,13 @@ function renderHome() {
     localStorage.setItem(NAME_KEY, name);
     return name;
   };
-  const create = () => { const name = getName(); if (name) send({ type: 'create', name }); };
+  const create = () => { const name = getName(); if (name) createRoom(name); };
   const join = () => {
     const name = getName();
     const code = codeInput.value.trim().toUpperCase();
     if (!name) return;
     if (code.length !== 4) return toast('Room codes are 4 letters', true);
-    send({ type: 'join', name, code });
+    joinRoom(name, code);
   };
   nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (presetCode ? join() : create()));
   codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
@@ -194,7 +279,10 @@ function renderHome() {
             h('button', { class: 'primary', onclick: create, style: 'width:100%' }, 'Create a room'),
             h('div', { class: 'divider' }, 'or join one'),
             h('div', { class: 'row' }, codeInput, h('button', { onclick: join }, 'Join'))),
-      h('div', { class: 'banner-warn', id: 'conn-banner', hidden: connected }, 'Connecting to the game server…'),
+      h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
+      mode === 'p2p'
+        ? h('p', { class: 'small muted' }, 'Peer-to-peer mode: whoever creates the room hosts it from their browser tab, and other players connect to them directly.')
+        : null,
     ),
   );
 }
@@ -240,6 +328,9 @@ function renderLobby() {
           h('div', {}, h('h3', {}, 'Room code'), h('div', { class: 'mono', style: 'font-size:40px;font-weight:800;letter-spacing:.2em' }, state.code)),
           h('button', { onclick: copyInvite }, 'Copy invite link')),
         h('p', { class: 'muted small' }, 'Teammates can join from the home page with this code, or by opening the invite link. Players can also join mid-game.'),
+        isP2PHost()
+          ? h('p', { class: 'banner-warn' }, 'You’re hosting from this browser tab. Keep it open until the game ends. If it closes or refreshes, the game pauses and picks up again when you reopen the page.')
+          : null,
       ),
       h('div', { class: 'panel stack' },
         h('h3', {}, 'Leader profile'),
@@ -264,7 +355,7 @@ function renderLobby() {
         isHost
           ? h('button', { class: 'accent', style: 'width:100%', onclick: () => send({ type: 'start' }) }, 'Start the game')
           : h('p', { class: 'muted small' }, 'Waiting for the host to start…'),
-        h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'leave' }) }, 'Leave room'),
+        h('button', { class: 'ghost', style: 'width:100%', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room'),
       ),
       h('div', { class: 'panel stack' }, h('h3', {}, 'Starting world state'), renderMeters(state.meters)),
     ),
@@ -523,10 +614,10 @@ function renderFinal() {
       state.you?.isHost
         ? h('button', { class: 'accent', style: 'width:100%', onclick: () => send({ type: 'lobby' }) }, 'Back to lobby (play again)')
         : h('p', { class: 'muted small' }, 'The host can start another game.'),
-      h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'leave' }) }, 'Leave room'),
+      h('button', { class: 'ghost', style: 'width:100%', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room'),
     ),
   );
 }
 
 render();
-connect();
+boot();

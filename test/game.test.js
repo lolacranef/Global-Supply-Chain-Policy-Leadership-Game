@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Room, GameError } from '../server/game.js';
+import { Room, GameError } from '../shared/game.js';
 import { mulberry32 } from '../shared/engine.js';
 
 const newRoom = () => new Room('TEST', { rng: mulberry32(1) });
