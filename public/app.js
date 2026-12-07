@@ -190,7 +190,7 @@ function render() {
   renderTopbar();
   $app.replaceChildren();
   if (!state) return $app.append(renderHome());
-  $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected, style: 'margin-bottom:16px' }, connText || 'Reconnecting…'));
+  $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected, style: 'margin-bottom:1rem' }, connText || 'Reconnecting…'));
   const view = { lobby: renderLobby, forecast: renderRound, reveal: renderRound, final: renderFinal }[state.phase];
   $app.append(view());
 }
@@ -325,7 +325,7 @@ function renderLobby() {
     h('section', { class: 'stack' },
       h('div', { class: 'panel stack' },
         h('div', { class: 'spread' },
-          h('div', {}, h('h3', {}, 'Room code'), h('div', { class: 'mono', style: 'font-size:40px;font-weight:800;letter-spacing:.2em' }, state.code)),
+          h('div', {}, h('h3', {}, 'Room code'), h('div', { class: 'mono', style: 'font-size:2.5rem;font-weight:800;letter-spacing:.2em' }, state.code)),
           h('button', { onclick: copyInvite }, 'Copy invite link')),
         h('p', { class: 'muted small' }, 'Teammates can join from the home page with this code, or by opening the invite link. Players can also join mid-game.'),
         isP2PHost()
@@ -339,7 +339,7 @@ function renderLobby() {
       ),
       h('div', { class: 'panel stack' },
         h('h3', {}, 'Game settings'),
-        h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px' },
+        h('div', { style: 'display:grid;grid-template-columns:repeat(auto-fit,minmax(12.5rem,1fr));gap:0.75rem' },
           h('label', { class: 'field' }, 'Rounds', roundsSel),
           h('label', { class: 'field' }, 'Timer per round', timerSel),
           h('label', { class: 'field' }, 'Scenario order', orderSel),
@@ -392,7 +392,7 @@ function renderMeters(values, before = null) {
       const dClass = !d ? '' : m.hotAbove != null ? (d > 0 ? 'up' : 'down') : d > 0 ? 'down' : 'up';
       return h('div', { class: `meter${hot ? ' hot' : ''}` },
         h('div', { class: 'meter-top' },
-          h('span', {}, m.label, hot ? h('span', { class: 'small', style: 'color:var(--hot);margin-left:6px' }, 'HOT') : null),
+          h('span', {}, m.label, hot ? h('span', { class: 'small', style: 'color:var(--hot);margin-left:0.375rem' }, 'HOT') : null),
           h('span', {},
             h('span', { class: 'v' }, Math.round(v)),
             d ? h('span', { class: `delta ${dClass}` }, `${d > 0 ? '+' : ''}${Math.round(d)}`) : null)),
