@@ -132,9 +132,10 @@ const HANDLERS = {
   },
   settings: (hub, conn, msg, room) => room.updateSettings(conn.playerId, msg.patch),
   start: (hub, conn, msg, room) => room.start(conn.playerId),
-  submit: (hub, conn, msg, room) => room.submit(conn.playerId, msg.choice, msg.confidence),
+  claim: (hub, conn, msg, room) => room.claim(conn.playerId, msg.country ?? null),
+  submit: (hub, conn, msg, room) => room.submit(conn.playerId, msg.actions),
   unsubmit: (hub, conn, msg, room) => room.unsubmit(conn.playerId),
-  reveal: (hub, conn, msg, room) => room.forceReveal(conn.playerId),
+  resolve: (hub, conn, msg, room) => room.forceResolve(conn.playerId),
   next: (hub, conn, msg, room) => room.next(conn.playerId),
   lobby: (hub, conn, msg, room) => room.backToLobby(conn.playerId),
   leave(hub, conn, msg, room) {

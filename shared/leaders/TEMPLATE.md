@@ -66,3 +66,13 @@ riskEvents: [
 ```
 
 `when: 'end'` checks the final value. `when: 'any'` checks after every scenario.
+
+## Wiring a profile into the policy game
+
+The game itself is a supply-chain policy game, not a forecasting quiz. A filled-in profile drives how the computer plays that leader's country whenever no human claims it. Leaders without a wired profile use the generic strategy. That takes three steps, all in `shared/world/`:
+
+1. **Map world state to your meters.** In [ai.js](../world/ai.js), add an entry to `PROFILE_RESPONSES` keyed by the leader id. Its `meters(w)` function returns a 0–100 value for each meter id, derived from the world. Use `w.allMetrics()`, `w.s.trust`, `w.importTariff(c)` and similar; the `trump` entry is the reference.
+2. **Turn each option into policy actions.** In the same entry, `scenarios['<scenario-id>']` is an array of four action lists, one per option A to D. For example: `[{ type: 'tariff', target: 'US' }]`, or `[]` for "no policy change". The action types are listed in [actions.js](../world/actions.js), and at most two actions are used.
+3. **Link events to your scenarios.** In [events.js](../world/events.js), add a field named after the leader id to any event the scenario fits, for example `xi: 'rare-earths-licensing'`.
+
+When a linked event comes up, the leader's move is drawn from your profile odds using the live meters. The move is shown to every player on the results screen, with the odds. Unlinked events fall back to the generic strategy.

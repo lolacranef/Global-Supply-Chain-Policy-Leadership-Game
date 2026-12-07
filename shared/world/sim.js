@@ -1,0 +1,456 @@
+// World simulation. All state lives in plain data (this.s) so a room can be saved and restored.
+//
+// Model in one paragraph: each chain has three stages (raw → processing → components).
+// A country's supply at a stage is the share-weighted availability of every facility
+// to it: export controls, its own forced-labor bans, disruptions and unbuilt plants
+// remove availability. Security is the bottleneck stage, discounted for dependence on
+// one foreign supplier. Transparency is the share of supply the country can see
+// (tier 1 always; deeper tiers through disclosure laws, audits, the minerals club or
+// public revelations). Ethics reflects the true risk in what actually flows in,
+// visible or not, so a ban only helps for suppliers you can see. Prosperity moves
+// with exports, tariffs, shortages and policy costs.
+
+import {
+  COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, NODES, RISK_HIGH, getCountry, getChain, initialTrust, ownerName,
+} from './data.js';
+import { getAction, describeAction } from './actions.js';
+
+const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
+const r1 = (v) => Math.round(v * 10) / 10;
+const BUILD_STEP = 0.06;
+const BUILD_MAX = 0.18;
+const BUILDS_PER_STAGE = 2;
+export const METRICS = ['prosperity', 'security', 'transparency', 'ethics'];
+export const METRIC_LABELS = { prosperity: 'Prosperity', security: 'Supply security', transparency: 'Transparency', ethics: 'Ethics' };
+
+const per = (fn) => Object.fromEntries(COUNTRY_IDS.map((c) => [c, fn(c)]));
+
+export class World {
+  constructor(state) {
+    this.s = state ?? World.initialState();
+    this.log = null; // collects adjustments during a resolution
+  }
+
+  static initialState() {
+    const s = {
+      round: 0,
+      built: [], // extra facilities from investment
+      disruptions: {}, // nodeId -> { factor, until, crossBorderOnly }
+      revealed: [], // publicly flagged node ids
+      trust: initialTrust(),
+      tariffs: per(() => ({})), // importer -> exporter -> points (0–100)
+      controls: per(() => []), // exporter -> [{ chain, target }]
+      bans: per(() => []), // importer -> [chain]
+      laws: per(() => false),
+      depth: per(() => Object.fromEntries(CHAIN_IDS.map((k) => [k, 0]))),
+      stockpile: per(() => ({})), // country -> chain -> rounds left
+      club: [],
+      prosperity: per(() => 62),
+      ethicsAdj: per(() => 0),
+      baseExports: null,
+      history: [],
+      hitBy: per(() => []), // who targeted this country last round
+    };
+    const w = new World(s);
+    s.baseExports = per((c) => w.exportVolume(c));
+    s.history.push({ round: 0, metrics: w.allMetrics() });
+    return s;
+  }
+
+  toJSON() {
+    return this.s;
+  }
+
+  // ---------- helpers used by events ----------
+
+  countries() {
+    return COUNTRY_IDS;
+  }
+
+  allNodes() {
+    return [...NODES, ...this.s.built];
+  }
+
+  node(id) {
+    return this.allNodes().find((n) => n.id === id);
+  }
+
+  nodesWhere(pred) {
+    return this.allNodes().filter(pred);
+  }
+
+  reveal(id) {
+    if (!this.s.revealed.includes(id)) this.s.revealed.push(id);
+  }
+
+  disrupt(id, factor, rounds, crossBorderOnly = false) {
+    this.s.disruptions[id] = { factor, until: this.s.round + rounds - 1, crossBorderOnly };
+  }
+
+  undisrupt(id) {
+    delete this.s.disruptions[id];
+  }
+
+  clearTariffs(c) {
+    this.s.tariffs[c] = {};
+  }
+
+  adjust(c, metric, delta, reason) {
+    if (metric === 'prosperity') this.s.prosperity[c] = clamp(this.s.prosperity[c] + delta);
+    else if (metric === 'ethics') this.s.ethicsAdj[c] += delta;
+    this.log?.push({ country: c, metric, delta, reason });
+  }
+
+  inClub(a, b) {
+    return this.s.club.includes(a) && this.s.club.includes(b);
+  }
+
+  // ---------- visibility & availability ----------
+
+  depthFor(c, chain) {
+    let d = this.s.depth[c][chain];
+    // Club members share supplier maps, one tier shallower than the best member's.
+    if (this.s.club.includes(c)) for (const m of this.s.club) if (m !== c) d = Math.max(d, this.s.depth[m][chain] - 1);
+    return d;
+  }
+
+  /** Can country c see this facility in its supply chain? */
+  visible(c, node) {
+    if (node.stage === 2 || node.owner === c || this.s.revealed.includes(node.id)) return true;
+    return this.depthFor(c, node.chain) >= 2 - node.stage;
+  }
+
+  capacity(node) {
+    if (!node.builtRound) return node.share;
+    const age = this.s.round - node.builtRound; // online the round after it's commissioned
+    return age <= 0 ? 0 : Math.min(BUILD_MAX, age * BUILD_STEP);
+  }
+
+  /** Availability (0–1) of a facility's output to country c, and why. */
+  availability(c, node) {
+    const cap = this.capacity(node);
+    if (cap === 0) return { a: 0, status: 'building' };
+    const own = node.owner === c;
+    if (!own) {
+      const ctl = this.s.controls[node.owner]?.find(
+        (x) => x.chain === node.chain && (x.target === c || x.target === 'ALL') && !this.inClub(node.owner, c),
+      );
+      if (ctl) return { a: 0, status: 'controlled' };
+      const banned = this.s.bans[c].some((k) => k === node.chain || k === 'all');
+      if (banned && node.risk >= RISK_HIGH && this.visible(c, node)) return { a: 0, status: 'banned' };
+    }
+    const d = this.s.disruptions[node.id];
+    if (d && d.until >= this.s.round && !(d.crossBorderOnly && own)) return { a: d.factor, status: 'disrupted' };
+    if (!own && (this.s.tariffs[c][node.owner] ?? 0) > 0) return { a: 1, status: 'tariffed' };
+    return { a: 1, status: own ? 'own' : 'ok' };
+  }
+
+  /** Per-stage supply picture of one chain for country c. */
+  chainPicture(c, chain) {
+    const stages = [0, 1, 2].map((stage) => {
+      let supply = 0;
+      let visible = 0;
+      let risk = 0;
+      const byOwner = {};
+      for (const node of this.allNodes()) {
+        if (node.chain !== chain || node.stage !== stage) continue;
+        const v = this.capacity(node) * this.availability(c, node).a;
+        if (!v) continue;
+        supply += v;
+        risk += v * node.risk;
+        if (this.visible(c, node)) visible += v;
+        byOwner[node.owner] = (byOwner[node.owner] ?? 0) + v;
+      }
+      let topForeign = 0;
+      for (const [o, v] of Object.entries(byOwner)) {
+        if (o !== c && !this.inClub(o, c)) topForeign = Math.max(topForeign, v);
+      }
+      return {
+        supply: Math.min(1, supply),
+        transparency: supply ? visible / supply : 1,
+        risk: supply ? risk / supply : 0,
+        concentration: supply ? topForeign / supply : 0,
+      };
+    });
+    const bottleneck = Math.min(...stages.map((x) => x.supply));
+    const buffered = this.s.stockpile[c][chain] > 0 ? Math.min(1, bottleneck + 0.35) : bottleneck;
+    const concentration = Math.max(...stages.map((x) => x.concentration));
+    return { stages, bottleneck, buffered, concentration, security: buffered * (1 - 0.6 * concentration) };
+  }
+
+  chainSecurity(c, chain) {
+    return this.chainPicture(c, chain).security;
+  }
+
+  importTariff(c) {
+    let total = 0;
+    for (const chain of CHAIN_IDS) {
+      for (const node of this.allNodes()) {
+        if (node.chain !== chain || node.owner === c) continue;
+        const t = this.s.tariffs[c][node.owner] ?? 0;
+        if (t) total += this.capacity(node) * this.availability(c, node).a * (t / 100);
+      }
+    }
+    return total / (CHAIN_IDS.length * 3);
+  }
+
+  /** Total capacity per chain-stage, so exports are measured as market share. */
+  stageTotals() {
+    const t = {};
+    for (const n of this.allNodes()) t[`${n.chain}:${n.stage}`] = (t[`${n.chain}:${n.stage}`] ?? 0) + this.capacity(n);
+    return t;
+  }
+
+  exportVolume(c) {
+    const totals = this.stageTotals();
+    let v = 0;
+    for (const d of COUNTRY_IDS) {
+      if (d === c) continue;
+      const tariff = this.s.tariffs[d][c] ?? 0;
+      for (const node of this.allNodes()) {
+        if (node.owner !== c) continue;
+        v += (this.capacity(node) / totals[`${node.chain}:${node.stage}`]) * this.availability(d, node).a * (1 - tariff / 200);
+      }
+    }
+    return v;
+  }
+
+  // ---------- metrics ----------
+
+  metrics(c) {
+    const pics = CHAIN_IDS.map((k) => this.chainPicture(c, k));
+    const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+    const security = clamp(100 * mean(pics.map((p) => p.security)));
+    const transparency = clamp(100 * mean(pics.flatMap((p) => p.stages.map((x) => x.transparency))));
+    const exposure = mean(pics.flatMap((p) => p.stages.map((x) => x.risk)));
+    const ethics = clamp(100 * (1 - 1.4 * exposure) + (this.s.laws[c] ? 4 : 0) + this.s.ethicsAdj[c]);
+    const prosperity = this.s.prosperity[c];
+    const score = (prosperity + security + transparency + ethics) / 4;
+    return { prosperity: r1(prosperity), security: r1(security), transparency: r1(transparency), ethics: r1(ethics), score: r1(score) };
+  }
+
+  metric(c, name) {
+    return this.metrics(c)[name];
+  }
+
+  allMetrics() {
+    return per((c) => this.metrics(c));
+  }
+
+  econTarget(c) {
+    // Change in export market share (summed over every buyer and stage) since the start.
+    const exportGain = this.exportVolume(c) - this.s.baseExports[c];
+    const avail = CHAIN_IDS.reduce((s, k) => s + this.chainPicture(c, k).buffered, 0) / CHAIN_IDS.length;
+    const online = this.s.built.filter((n) => n.owner === c && this.capacity(n) > 0).length;
+    return 62 + 1.1 * exportGain - 30 * this.importTariff(c) - 35 * (1 - avail) + Math.min(online, 4) - (this.s.laws[c] ? 1.5 : 0);
+  }
+
+  // ---------- round flow ----------
+
+  startRound(event) {
+    this.s.round += 1;
+    this.s.currentEvent = event?.id ?? null;
+    event?.start?.(this);
+  }
+
+  /**
+   * Apply every country's policies, then the event's end-of-round effects.
+   * @param {Record<string, object[]>} actions  country -> normalized actions
+   * @param {object} event
+   * @returns {object} report
+   */
+  resolveRound(actions, event) {
+    const before = this.allMetrics();
+    const beforeStatus = this.statusSnapshot();
+    this.log = [];
+    const headlines = [];
+    const hitBy = per(() => []);
+    const trust = (a, b, d) => {
+      if (a === b) return;
+      this.s.trust[a][b] = clamp(this.s.trust[a][b] + d);
+      this.s.trust[b][a] = clamp(this.s.trust[b][a] + d);
+    };
+
+    for (const c of COUNTRY_IDS) {
+      for (const a of actions[c] ?? []) {
+        const def = getAction(a.type);
+        const cost = def.cost;
+        let note = '';
+        switch (a.type) {
+          case 'tariff': {
+            const next = Math.min(100, (this.s.tariffs[c][a.target] ?? 0) + 25);
+            this.s.tariffs[c][a.target] = next;
+            trust(c, a.target, -12);
+            hitBy[a.target].push(c);
+            note = `now ${next}%`;
+            break;
+          }
+          case 'liftTariffs':
+            delete this.s.tariffs[c][a.target];
+            trust(c, a.target, 6);
+            break;
+          case 'exportControl':
+            if (!this.s.controls[c].some((x) => x.chain === a.chain && x.target === a.target)) this.s.controls[c].push({ chain: a.chain, target: a.target });
+            for (const d of a.target === 'ALL' ? COUNTRY_IDS.filter((d) => d !== c && !this.inClub(c, d)) : [a.target]) {
+              trust(c, d, -15);
+              hitBy[d].push(c);
+            }
+            if (!this.allNodes().some((n) => n.owner === c && n.chain === a.chain)) note = 'symbolic: you have no facilities in this chain';
+            break;
+          case 'liftControls':
+            for (const x of this.s.controls[c]) if (x.target !== 'ALL') trust(c, x.target, 5);
+            this.s.controls[c] = [];
+            break;
+          case 'forcedLaborBan':
+            if (!this.s.bans[c].includes(a.chain)) this.s.bans[c].push(a.chain);
+            break;
+          case 'liftBan':
+            this.s.bans[c] = [];
+            break;
+          case 'dueDiligence':
+            this.s.laws[c] = true;
+            break;
+          case 'repealLaw':
+            this.s.laws[c] = false;
+            break;
+          case 'audit':
+            this.s.depth[c][a.chain] = 2;
+            break;
+          case 'invest': {
+            const mine = this.s.built.filter((n) => n.owner === c && n.chain === a.chain && n.stage === a.stage);
+            if (mine.length >= BUILDS_PER_STAGE) {
+              note = 'already at the build limit';
+              break;
+            }
+            const home = getCountry(c).loc;
+            const k = this.s.built.filter((n) => n.owner === c).length;
+            this.s.built.push({
+              id: `x-${c}-${a.chain}-${a.stage}-${mine.length}`,
+              chain: a.chain, stage: a.stage, owner: c,
+              label: `New ${getChain(a.chain).stages[a.stage].toLowerCase()} plant`,
+              loc: [home[0] + ((k % 4) - 1.5) * 2.2, home[1] + (Math.floor(k / 4) - 0.5) * 2],
+              share: 0, risk: 0.05, builtRound: this.s.round,
+            });
+            break;
+          }
+          case 'stockpile':
+            this.s.stockpile[c][a.chain] = 3;
+            break;
+          case 'joinClub':
+            if (!this.s.club.includes(c)) {
+              for (const m of this.s.club) trust(c, m, 5);
+              this.s.club.push(c);
+            }
+            break;
+          case 'leaveClub':
+            this.s.club = this.s.club.filter((m) => m !== c);
+            break;
+          case 'diplomacy':
+            trust(c, a.target, 12);
+            break;
+        }
+        if (cost) this.adjust(c, 'prosperity', -cost, `${def.label} (cost)`);
+        headlines.push({ country: c, kind: 'policy', type: a.type, text: describeAction(a), note });
+      }
+    }
+
+    // Laws deepen supplier maps over time.
+    for (const c of COUNTRY_IDS) {
+      if (!this.s.laws[c]) continue;
+      const k = CHAIN_IDS.reduce((best, x) => (this.s.depth[c][x] < this.s.depth[c][best] ? x : best), CHAIN_IDS[0]);
+      this.s.depth[c][k] = Math.min(2, this.s.depth[c][k] + 1);
+    }
+
+    event?.resolve?.(this, actions);
+
+    // Economy settles toward its new target.
+    for (const c of COUNTRY_IDS) {
+      const target = this.econTarget(c);
+      this.s.prosperity[c] = clamp(0.55 * this.s.prosperity[c] + 0.45 * target);
+    }
+
+    // Reputational effects fade slowly; stockpiles run down; disruptions expire.
+    for (const c of COUNTRY_IDS) {
+      this.s.ethicsAdj[c] = Math.abs(this.s.ethicsAdj[c]) < 1 ? 0 : this.s.ethicsAdj[c] * 0.8;
+      for (const k of Object.keys(this.s.stockpile[c])) {
+        this.s.stockpile[c][k] -= 1;
+        if (this.s.stockpile[c][k] <= 0) delete this.s.stockpile[c][k];
+      }
+    }
+    for (const [id, d] of Object.entries(this.s.disruptions)) if (d.until <= this.s.round) delete this.s.disruptions[id];
+    this.s.hitBy = hitBy;
+
+    const after = this.allMetrics();
+    this.s.history.push({ round: this.s.round, metrics: after });
+    const adjustments = this.log;
+    this.log = null;
+    return { round: this.s.round, event: event?.id ?? null, headlines, adjustments, before, after, beforeStatus };
+  }
+
+  /** Statuses of every facility for every country (used to animate what changed). */
+  statusSnapshot() {
+    const out = {};
+    for (const c of COUNTRY_IDS) {
+      out[c] = {};
+      for (const n of this.allNodes()) out[c][n.id] = this.availability(c, n).status;
+    }
+    return out;
+  }
+
+  // ---------- views sent to clients ----------
+
+  publicState() {
+    return {
+      round: this.s.round,
+      metrics: this.allMetrics(),
+      history: this.s.history,
+      club: this.s.club,
+      tariffs: this.s.tariffs,
+      controls: this.s.controls,
+      bans: this.s.bans,
+      laws: this.s.laws,
+      trust: this.s.trust,
+      stockpile: this.s.stockpile,
+      revealed: this.s.revealed,
+    };
+  }
+
+  /**
+   * What country c can see of its supply chains. Hidden facilities are reported only
+   * as an aggregate share per stage. Pass all=true for spectators.
+   */
+  view(c, all = false) {
+    const nodes = [];
+    const hidden = {};
+    const chains = {};
+    for (const chain of CHAINS) {
+      const pic = this.chainPicture(c, chain.id);
+      chains[chain.id] = {
+        security: r1(pic.security * 100), bottleneck: pic.bottleneck, buffered: pic.buffered,
+        concentration: pic.concentration, stages: pic.stages,
+        stockpile: this.s.stockpile[c][chain.id] ?? 0, depth: this.depthFor(c, chain.id),
+      };
+    }
+    for (const node of this.allNodes()) {
+      const { a, status } = this.availability(c, node);
+      const cap = this.capacity(node);
+      if (all || this.visible(c, node)) {
+        nodes.push({
+          id: node.id, chain: node.chain, stage: node.stage, owner: node.owner, ownerName: ownerName(node.owner),
+          label: node.label, loc: node.loc, share: cap, risk: node.risk, note: node.note || '',
+          status, a, flagged: this.s.revealed.includes(node.id), built: Boolean(node.builtRound),
+          disrupted: this.s.disruptions[node.id]?.factor ?? null,
+        });
+      } else {
+        const key = `${node.chain}:${node.stage}`;
+        hidden[key] ??= { chain: node.chain, stage: node.stage, share: 0, flowing: 0, count: 0 };
+        hidden[key].share += cap;
+        hidden[key].flowing += cap * a;
+        hidden[key].count += 1;
+      }
+    }
+    return { country: c, nodes, hidden: Object.values(hidden), chains };
+  }
+}
+
+export { COUNTRIES, CHAINS };

@@ -1,20 +1,21 @@
-// Room / game state machine. Transport-agnostic and browser-safe: it runs inside
-// the Node server (server/index.js) and, in peer-to-peer mode, inside the host's
-// browser. shared/hub.js wires it to connections.
+// Room / game state machine for the policy game. Transport-agnostic and browser-safe:
+// it runs inside the Node server and, in peer-to-peer mode, inside the host's browser.
 //
-// Phases: lobby -> forecast -> reveal -> forecast -> ... -> final -> (lobby)
+// Phases: lobby -> decide -> resolve -> decide -> ... -> final -> (lobby)
+// Players claim a country (several players can share one, as a team) or spectate.
+// Countries nobody claims are run by the computer (shared/world/ai.js).
 
-import {
-  LETTERS, CONFIDENCES, adjustedOdds, applyEffects, drawOutcome, initialMeters,
-  scoreForecast, scoreVector, grade, isPlayable,
-} from './engine.js';
-import { LEADERS, getLeader } from './leaders/index.js';
+import { isPlayable } from './engine.js';
+import { getLeader } from './leaders/index.js';
+import { World } from './world/sim.js';
+import { EVENTS, getEvent } from './world/events.js';
+import { chooseAI } from './world/ai.js';
+import { normalizeActions, ACTIONS, ACTIONS_PER_ROUND } from './world/actions.js';
+import { COUNTRIES, COUNTRY_IDS, CHAINS, REGIONS, TIER_LABEL, RISK_HIGH } from './world/data.js';
 
 export const MAX_PLAYERS = 40;
-export const TIMER_CHOICES = [0, 45, 60, 90, 120, 180]; // 0 = no timer, host reveals
+export const TIMER_CHOICES = [0, 60, 90, 120, 180, 300]; // 0 = no timer, host resolves
 const NAME_MAX = 24;
-const BOT_CONFIDENCE = 40; // best fixed confidence per the Monte Carlo study
-
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ'; // no I or O
 
 function randomBytes(n) {
@@ -33,8 +34,7 @@ function randomUUID() {
 
 export function makeRoomCode(taken = new Set()) {
   for (let tries = 0; tries < 1000; tries++) {
-    const bytes = randomBytes(4);
-    const code = Array.from(bytes, (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+    const code = Array.from(randomBytes(4), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
     if (!taken.has(code)) return code;
   }
   throw new Error('Could not allocate a room code');
@@ -57,8 +57,6 @@ function shuffle(arr, rng = Math.random) {
   return a;
 }
 
-const argmax = (xs) => xs.reduce((best, x, i) => (x > xs[best] ? i : best), 0);
-
 export class Room {
   /**
    * @param {string} code
@@ -69,41 +67,33 @@ export class Room {
     this.onChange = hooks.onChange ?? (() => {});
     this.rng = hooks.rng ?? Math.random;
     this.now = hooks.now ?? Date.now;
-    this.players = new Map(); // id -> player
+    this.players = new Map(); // id -> { id, token, name, connected, country }
     this.hostId = null;
-    const defaultLeader = LEADERS.find(isPlayable);
-    this.settings = {
-      leaderId: defaultLeader.id,
-      rounds: defaultLeader.scenarios.length,
-      timerSec: 90,
-      order: 'fixed', // fixed | shuffle
-      showOdds: false, // training mode: show profile odds while forecasting
-    };
+    this.settings = { rounds: 8, timerSec: 120, order: 'fixed' };
     this.phase = 'lobby';
     this.timer = null;
     this.lastActivity = this.now();
     this.resetGame();
   }
 
-  get leader() {
-    return getLeader(this.settings.leaderId);
-  }
-
   resetGame() {
     clearTimeout(this.timer);
     this.timer = null;
+    this.world = new World();
     this.order = [];
     this.roundIndex = -1;
-    this.meters = initialMeters(this.leader);
-    this.current = null; // { scenarioIdx, odds, metersBefore, submissions: Map, deadline }
-    this.lastReveal = null;
-    this.history = [];
-    this.bot = { score: 0 };
-    for (const p of this.players.values()) p.score = 0;
+    this.decisions = {}; // country -> { actions, lockedBy }
+    this.deadline = null;
+    this.report = null;
+    this.reports = [];
   }
 
   touch() {
     this.lastActivity = this.now();
+  }
+
+  get event() {
+    return this.roundIndex >= 0 ? getEvent(this.order[this.roundIndex]) : null;
   }
 
   // ---------- players ----------
@@ -117,14 +107,7 @@ export class Room {
       while (names.has(`${name} ${n}`.toLowerCase())) n++;
       name = `${name} ${n}`;
     }
-    const player = {
-      id: randomUUID(),
-      token: randomUUID(),
-      name,
-      connected: true,
-      score: 0,
-      joinedRound: Math.max(0, this.roundIndex),
-    };
+    const player = { id: randomUUID(), token: randomUUID(), name, connected: true, country: null };
     this.players.set(player.id, player);
     if (!this.hostId || !this.players.get(this.hostId)?.connected) this.hostId = player.id;
     this.touch();
@@ -151,7 +134,6 @@ export class Room {
   leave(playerId) {
     if (!this.players.has(playerId)) return;
     this.players.delete(playerId);
-    this.current?.submissions.delete(playerId);
     if (this.hostId === playerId) this.passHost();
     this.maybeAutoResolve();
   }
@@ -169,23 +151,31 @@ export class Room {
     if (playerId !== this.hostId) throw new GameError('Only the host can do that.');
   }
 
+  /** Countries with at least one connected player. */
+  humanCountries() {
+    return new Set([...this.players.values()].filter((p) => p.connected && p.country).map((p) => p.country));
+  }
+
+  claim(playerId, country) {
+    const p = this.players.get(playerId);
+    if (!p) throw new GameError('You are not in this room.');
+    if (country !== null && !COUNTRY_IDS.includes(country)) throw new GameError('Unknown country.');
+    if (this.phase === 'resolve' || this.phase === 'final') {
+      // Allowed, but takes effect from the next decision round.
+    }
+    p.country = country;
+    this.touch();
+  }
+
   // ---------- settings ----------
 
   updateSettings(playerId, patch = {}) {
     this.requireHost(playerId);
     if (this.phase !== 'lobby') throw new GameError('Settings can only change in the lobby.');
     const s = { ...this.settings };
-    if (patch.leaderId !== undefined) {
-      const leader = getLeader(patch.leaderId);
-      if (!leader) throw new GameError('Unknown leader.');
-      if (!isPlayable(leader)) throw new GameError(`${leader.name}'s profile is still a shell.`);
-      if (leader.id !== s.leaderId) s.rounds = leader.scenarios.length;
-      s.leaderId = leader.id;
-    }
-    const max = getLeader(s.leaderId).scenarios.length;
     if (patch.rounds !== undefined) {
       const r = Math.round(Number(patch.rounds));
-      if (!(r >= 1 && r <= max)) throw new GameError(`Rounds must be between 1 and ${max}.`);
+      if (!(r >= 1 && r <= EVENTS.length)) throw new GameError(`Rounds must be between 1 and ${EVENTS.length}.`);
       s.rounds = r;
     }
     if (patch.timerSec !== undefined) {
@@ -197,9 +187,7 @@ export class Room {
       if (!['fixed', 'shuffle'].includes(patch.order)) throw new GameError('Invalid order.');
       s.order = patch.order;
     }
-    if (patch.showOdds !== undefined) s.showOdds = Boolean(patch.showOdds);
     this.settings = s;
-    this.meters = initialMeters(this.leader);
     this.touch();
   }
 
@@ -208,27 +196,19 @@ export class Room {
   start(playerId) {
     this.requireHost(playerId);
     if (this.phase !== 'lobby') throw new GameError('The game has already started.');
+    if (!this.humanCountries().size) throw new GameError('At least one player needs to pick a country.');
     this.resetGame();
-    const idx = this.leader.scenarios.map((_, i) => i);
-    const ordered = this.settings.order === 'shuffle' ? shuffle(idx, this.rng) : idx;
-    this.order = ordered.slice(0, this.settings.rounds);
-    for (const p of this.players.values()) p.joinedRound = 0;
+    const ids = EVENTS.map((e) => e.id);
+    this.order = (this.settings.order === 'shuffle' ? shuffle(ids, this.rng) : ids).slice(0, this.settings.rounds);
     this.beginRound(0);
   }
 
   beginRound(i) {
-    const scenarioIdx = this.order[i];
-    const scenario = this.leader.scenarios[scenarioIdx];
     this.roundIndex = i;
-    this.phase = 'forecast';
-    const timerSec = this.settings.timerSec;
-    this.current = {
-      scenarioIdx,
-      odds: adjustedOdds(scenario, this.meters),
-      metersBefore: { ...this.meters },
-      submissions: new Map(),
-      deadline: timerSec ? this.now() + timerSec * 1000 : null,
-    };
+    this.phase = 'decide';
+    this.decisions = {};
+    this.world.startRound(this.event);
+    this.deadline = this.settings.timerSec ? this.now() + this.settings.timerSec * 1000 : null;
     this.scheduleTimer();
     this.touch();
   }
@@ -236,105 +216,85 @@ export class Room {
   scheduleTimer() {
     clearTimeout(this.timer);
     this.timer = null;
-    const deadline = this.current?.deadline;
-    if (this.phase !== 'forecast' || !deadline) return;
+    if (this.phase !== 'decide' || !this.deadline) return;
     const round = this.roundIndex;
     this.timer = setTimeout(() => {
-      if (this.phase === 'forecast' && this.roundIndex === round) {
+      if (this.phase === 'decide' && this.roundIndex === round) {
         this.resolve();
         this.onChange();
       }
-    }, Math.max(0, deadline - this.now()));
+    }, Math.max(0, this.deadline - this.now()));
     this.timer.unref?.();
   }
 
-  submit(playerId, choice, confidence) {
-    if (this.phase !== 'forecast') throw new GameError('Forecasting is closed.');
-    if (!this.players.has(playerId)) throw new GameError('You are not in this room.');
-    if (!Number.isInteger(choice) || choice < 0 || choice >= LETTERS.length) throw new GameError('Pick a move.');
-    if (!CONFIDENCES.includes(confidence)) throw new GameError('Pick a confidence level.');
-    this.current.submissions.set(playerId, { choice, confidence, at: this.now() });
+  submit(playerId, actions) {
+    if (this.phase !== 'decide') throw new GameError('Policy-making is closed for this round.');
+    const p = this.players.get(playerId);
+    if (!p?.country) throw new GameError('Pick a country to make policy.');
+    let list;
+    try {
+      list = normalizeActions(p.country, actions);
+    } catch (err) {
+      throw new GameError(err.message);
+    }
+    this.decisions[p.country] = { actions: list, lockedBy: p.name };
     this.touch();
     this.maybeAutoResolve();
   }
 
-  /** Withdraw a forecast to change it (allowed until the reveal). */
   unsubmit(playerId) {
-    if (this.phase !== 'forecast') return;
-    this.current.submissions.delete(playerId);
+    const p = this.players.get(playerId);
+    if (this.phase !== 'decide' || !p?.country) return;
+    delete this.decisions[p.country];
   }
 
   maybeAutoResolve() {
-    if (this.phase !== 'forecast') return;
-    const active = [...this.players.values()].filter((p) => p.connected);
-    if (active.length > 0 && active.every((p) => this.current.submissions.has(p.id))) this.resolve();
+    if (this.phase !== 'decide') return;
+    const humans = this.humanCountries();
+    if (humans.size > 0 && [...humans].every((c) => this.decisions[c])) this.resolve();
   }
 
-  forceReveal(playerId) {
+  forceResolve(playerId) {
     this.requireHost(playerId);
-    if (this.phase !== 'forecast') throw new GameError('Nothing to reveal.');
+    if (this.phase !== 'decide') throw new GameError('Nothing to resolve.');
     this.resolve();
   }
 
   resolve() {
     clearTimeout(this.timer);
     this.timer = null;
-    const { scenarioIdx, odds, metersBefore, submissions } = this.current;
-    const scenario = this.leader.scenarios[scenarioIdx];
-    const outcome = drawOutcome(odds, this.rng);
-    const effects = scenario.options[outcome].effects || {};
-    const metersAfter = applyEffects(metersBefore, effects);
-
-    const results = [];
-    for (const p of this.players.values()) {
-      const sub = submissions.get(p.id);
-      const points = sub ? scoreForecast(sub.choice, sub.confidence, outcome) : 0;
-      p.score += points;
-      results.push({ id: p.id, name: p.name, choice: sub?.choice ?? null, confidence: sub?.confidence ?? null, points });
+    const event = this.event;
+    const humans = this.humanCountries();
+    const actions = {};
+    const control = {};
+    const profileMoves = [];
+    for (const c of COUNTRY_IDS) {
+      if (this.decisions[c]) {
+        actions[c] = this.decisions[c].actions;
+        control[c] = 'human';
+      } else if (humans.has(c)) {
+        actions[c] = []; // a team that didn't lock in in time does nothing
+        control[c] = 'idle';
+      } else {
+        const { actions: list, profileMove } = chooseAI(this.world, c, event, this.rng);
+        actions[c] = list;
+        control[c] = 'ai';
+        if (profileMove) profileMoves.push(profileMove);
+      }
     }
-    results.sort((a, b) => b.points - a.points);
-
-    // Crowd forecast: the average of every submitted probability vector.
-    const subs = [...submissions.values()];
-    let crowd = null;
-    let crowdPoints = null;
-    if (subs.length) {
-      crowd = LETTERS.map((_, i) =>
-        subs.reduce((s, x) => s + (i === x.choice ? x.confidence / 100 : (1 - x.confidence / 100) / 3), 0) / subs.length,
-      );
-      crowdPoints = scoreVector(crowd, outcome);
-    }
-
-    // Profile baseline bot: always picks the profile's most likely move at 40%.
-    const botChoice = argmax(odds);
-    const botPoints = scoreForecast(botChoice, BOT_CONFIDENCE, outcome);
-    this.bot.score += botPoints;
-
-    this.meters = metersAfter;
-    this.lastReveal = {
-      outcome, odds, crowd, crowdPoints, results, metersBefore, metersAfter, effects,
-      bot: { choice: botChoice, confidence: BOT_CONFIDENCE, points: botPoints },
-    };
-    this.history.push({
-      round: this.roundIndex,
-      scenarioIdx,
-      title: scenario.title,
-      category: scenario.category,
-      outcome,
-      pattern: scenario.options[outcome].pattern,
-      odds,
-      crowdPoints,
-      botPoints,
-      submitted: subs.length,
-      results: Object.fromEntries(results.map((r) => [r.id, { choice: r.choice, confidence: r.confidence, points: r.points }])),
-    });
-    this.phase = 'reveal';
+    const report = this.world.resolveRound(actions, event);
+    report.control = control;
+    report.profileMoves = profileMoves;
+    report.actions = actions;
+    this.report = report;
+    this.reports.push({ round: report.round, event: event.id, headlines: report.headlines, profileMoves, control });
+    this.phase = 'resolve';
     this.touch();
   }
 
   next(playerId) {
     this.requireHost(playerId);
-    if (this.phase !== 'reveal') throw new GameError('Wait for the reveal.');
+    if (this.phase !== 'resolve') throw new GameError('Wait for the round to resolve.');
     if (this.roundIndex + 1 < this.order.length) this.beginRound(this.roundIndex + 1);
     else this.phase = 'final';
     this.touch();
@@ -351,7 +311,7 @@ export class Room {
 
   toJSON() {
     return {
-      v: 1,
+      v: 2,
       code: this.code,
       players: [...this.players.values()],
       hostId: this.hostId,
@@ -359,30 +319,30 @@ export class Room {
       phase: this.phase,
       order: this.order,
       roundIndex: this.roundIndex,
-      meters: this.meters,
-      current: this.current && { ...this.current, submissions: [...this.current.submissions] },
-      lastReveal: this.lastReveal,
-      history: this.history,
-      bot: this.bot,
+      world: this.world.toJSON(),
+      decisions: this.decisions,
+      deadline: this.deadline,
+      report: this.report,
+      reports: this.reports,
       lastActivity: this.lastActivity,
     };
   }
 
   static fromJSON(data, hooks = {}) {
-    if (data?.v !== 1) throw new Error('Unsupported saved room');
+    if (data?.v !== 2) throw new Error('Unsupported saved room');
     const room = new Room(data.code, hooks);
     room.players = new Map(data.players.map((p) => [p.id, { ...p, connected: false }]));
-    room.hostId = data.hostId;
-    if (getLeader(data.settings.leaderId)) room.settings = data.settings;
     Object.assign(room, {
+      hostId: data.hostId,
+      settings: data.settings,
       phase: data.phase,
       order: data.order,
       roundIndex: data.roundIndex,
-      meters: data.meters,
-      current: data.current && { ...data.current, submissions: new Map(data.current.submissions) },
-      lastReveal: data.lastReveal,
-      history: data.history,
-      bot: data.bot,
+      world: new World(data.world),
+      decisions: data.decisions,
+      deadline: data.deadline,
+      report: data.report,
+      reports: data.reports,
       lastActivity: data.lastActivity,
     });
     room.scheduleTimer();
@@ -392,93 +352,81 @@ export class Room {
   // ---------- views ----------
 
   standings() {
-    const rounds = Math.max(1, this.history.length);
-    const rows = [...this.players.values()].map((p) => ({
-      id: p.id,
-      name: p.name,
-      score: p.score,
-      connected: p.connected,
-      grade: grade(p.score, rounds),
-    }));
-    rows.sort((a, b) => b.score - a.score);
-    return rows;
+    const start = this.world.s.history[0].metrics;
+    const now = this.world.allMetrics();
+    const humans = new Set([...this.players.values()].filter((p) => p.country).map((p) => p.country));
+    return COUNTRY_IDS.map((c) => ({
+      country: c,
+      score: now[c].score,
+      change: Math.round((now[c].score - start[c].score) * 10) / 10,
+      human: humans.has(c),
+      players: [...this.players.values()].filter((p) => p.country === c).map((p) => p.name),
+    })).sort((a, b) => b.change - a.change);
   }
 
   snapshotFor(playerId) {
-    const leader = this.leader;
     const me = this.players.get(playerId);
+    const myCountry = me?.country ?? null;
+    const humans = this.humanCountries();
+    const started = this.phase !== 'lobby';
     const snap = {
       code: this.code,
       phase: this.phase,
       serverNow: this.now(),
-      you: me ? { id: me.id, name: me.name, isHost: me.id === this.hostId } : null,
+      you: me ? { id: me.id, name: me.name, isHost: me.id === this.hostId, country: myCountry } : null,
       hostId: this.hostId,
       settings: this.settings,
       timerChoices: TIMER_CHOICES,
-      confidences: CONFIDENCES,
-      leaders: LEADERS.map((l) => ({
-        id: l.id, name: l.name, role: l.role, country: l.country, status: l.status,
-        playable: isPlayable(l), scenarioCount: l.scenarios.length, summary: l.summary,
-      })),
-      leader: {
-        id: leader.id, name: leader.name, role: leader.role, country: leader.country,
-        summary: leader.summary, source: leader.source, asOf: leader.asOf, meters: leader.meters,
-      },
-      meters: this.meters,
+      maxRounds: EVENTS.length,
+      actionsPerRound: ACTIONS_PER_ROUND,
+      static: STATIC,
+      countries: COUNTRIES.map((c) => {
+        const leader = getLeader(c.leaderId);
+        return {
+          ...c,
+          leader: leader ? { name: leader.name, role: leader.role, ready: isPlayable(leader) } : null,
+          players: [...this.players.values()].filter((p) => p.country === c.id).map((p) => ({ name: p.name, connected: p.connected })),
+          control: humans.has(c.id) ? 'human' : 'ai',
+          locked: this.phase === 'decide' ? Boolean(this.decisions[c.id]) : undefined,
+        };
+      }),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, connected: p.connected, country: p.country, isHost: p.id === this.hostId })),
       round: this.roundIndex,
       totalRounds: this.order.length || this.settings.rounds,
-      players: [...this.players.values()].map((p) => ({
-        id: p.id,
-        name: p.name,
-        connected: p.connected,
-        score: p.score,
-        isHost: p.id === this.hostId,
-        submitted: this.phase === 'forecast' ? this.current.submissions.has(p.id) : undefined,
-      })),
-      bot: { score: this.bot.score },
-      history: this.history.map((h) => ({
-        title: h.title, category: h.category, outcome: h.outcome, pattern: h.pattern,
-        crowdPoints: h.crowdPoints, botPoints: h.botPoints, submitted: h.submitted,
-        you: me ? h.results[me.id] ?? null : null,
-      })),
+      deadline: this.phase === 'decide' ? this.deadline : null,
+      world: this.world.publicState(),
+      // Spectators see everything; a country's players see only what that country knows.
+      view: started || myCountry ? (myCountry ? this.world.view(myCountry) : this.world.view('US', true)) : null,
+      spectatorViews: started && !myCountry ? Object.fromEntries(COUNTRY_IDS.map((c) => [c, this.world.view(c, true)])) : null,
     };
-
-    if (this.phase === 'forecast' || this.phase === 'reveal') {
-      const scenario = leader.scenarios[this.current.scenarioIdx];
-      const revealed = this.phase === 'reveal';
-      snap.scenario = {
-        title: scenario.title,
-        category: scenario.category,
-        setup: scenario.setup,
-        indicators: scenario.indicators,
-        options: scenario.options.map((o) => ({
-          text: o.text,
-          ...(revealed ? { pattern: o.pattern, effects: o.effects } : {}),
-        })),
-        ...(revealed ? { rationale: scenario.rationale } : {}),
-      };
-      if (this.phase === 'forecast') {
-        snap.deadline = this.current.deadline;
-        if (this.settings.showOdds) snap.odds = this.current.odds;
-        const mine = me && this.current.submissions.get(me.id);
-        snap.yourSubmission = mine ? { choice: mine.choice, confidence: mine.confidence } : null;
-      } else {
-        snap.reveal = this.lastReveal;
-      }
+    if (this.event) {
+      const e = this.event;
+      snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, text: e.text, bullets: e.bullets };
     }
-
-    if (this.phase === 'final') {
-      const rounds = this.history.length;
-      snap.final = {
-        standings: this.standings(),
-        bot: { score: this.bot.score, grade: grade(this.bot.score, rounds) },
-        path: this.history.map((h) => LETTERS[h.outcome]).join(''),
-        startMeters: initialMeters(leader),
-        endMeters: this.meters,
-        maxScore: rounds * 100,
-        rounds,
-      };
+    if (this.phase === 'decide' && myCountry) {
+      const d = this.decisions[myCountry];
+      snap.myDecision = d ? { actions: d.actions, lockedBy: d.lockedBy } : null;
     }
+    if (this.phase === 'resolve' || this.phase === 'final') {
+      const r = this.report;
+      snap.report = {
+        round: r.round, event: r.event, headlines: r.headlines, adjustments: r.adjustments,
+        before: r.before, after: r.after, control: r.control, profileMoves: r.profileMoves,
+        statusBefore: myCountry ? r.beforeStatus[myCountry] : r.beforeStatus.US,
+      };
+      snap.reports = this.reports.map((x) => ({ round: x.round, event: x.event, headlines: x.headlines }));
+    }
+    if (this.phase === 'final') snap.final = { standings: this.standings() };
     return snap;
   }
 }
+
+/** Static reference data sent once per snapshot (small). */
+const STATIC = {
+  chains: CHAINS,
+  regions: REGIONS,
+  actions: ACTIONS,
+  tierLabels: TIER_LABEL,
+  riskHigh: RISK_HIGH,
+  events: EVENTS.map((e) => ({ id: e.id, title: e.title, icon: e.icon, category: e.category })),
+};

@@ -1,14 +1,16 @@
 {
   "name": "global-supply-chain-policy-leadership-game",
   "version": "1.0.0",
-  "description": "Leadership Forecast Desk: a multiplayer calibration game about how world leaders respond to trade, economic, technology and supply-chain crises.",
+  "description": "Global Supply Chain Policy & Leadership Game: a multiplayer policy game about trade, supply-chain transparency and ethical sourcing.",
   "type": "module",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node --test test/*.test.js",
-    "sim": "node sim/montecarlo.js"
+    "sim": "node sim/montecarlo.js",
+    "sim:world": "node sim/world.js",
+    "build:map": "node tools/build-map.js"
   },
   "engines": {
     "node": ">=20"
@@ -16,5 +18,10 @@
   "dependencies": {
     "ws": "^8.18.0"
   },
-  "private": true
+  "private": true,
+  "devDependencies": {
+    "d3-geo": "^3.1.2",
+    "topojson-client": "^3.1.0",
+    "world-atlas": "^2.0.2"
+  }
 }
