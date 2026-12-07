@@ -1,0 +1,20 @@
+{
+  "name": "global-supply-chain-policy-leadership-game",
+  "version": "1.0.0",
+  "description": "Leadership Forecast Desk: a multiplayer calibration game about how world leaders respond to trade, economic, technology and supply-chain crises.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node --test test/*.test.js",
+    "sim": "node sim/montecarlo.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "private": true
+}
