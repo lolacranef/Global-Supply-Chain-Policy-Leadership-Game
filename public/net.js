@@ -15,6 +15,38 @@ const HOST_ROOM_KEY = 'lfd-hostroom';
 const HOST_ROOM_TTL = 2 * 60 * 60 * 1000;
 const peerId = (code) => `${CONFIG.peerIdPrefix}${code}`;
 
+// PeerJS's JSON channel refuses messages over ~16 KB, and game snapshots are bigger,
+// so large messages travel as numbered pieces and are put back together on arrival.
+const CHUNK_CHARS = 3500; // ≤ 4 bytes per char stays under the 16,300-byte limit
+let chunkSeq = 0;
+export function sendFramed(dc, obj) {
+  const str = JSON.stringify(obj);
+  if (str.length <= CHUNK_CHARS) return dc.send(obj);
+  const id = ++chunkSeq;
+  const n = Math.ceil(str.length / CHUNK_CHARS);
+  for (let i = 0; i < n; i++) dc.send({ type: '__chunk', id, i, n, d: str.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS) });
+}
+/** Returns a function that takes raw channel data and yields whole messages (or null). */
+export function makeAssembler() {
+  const parts = new Map();
+  return (msg) => {
+    if (!msg || typeof msg !== 'object') return null;
+    if (msg.type !== '__chunk') return msg;
+    const { id, i, n, d } = msg;
+    if (!(n > 0 && n <= 2000 && i >= 0 && i < n) || typeof d !== 'string') return null;
+    let p = parts.get(id);
+    if (!p) {
+      p = { n, got: 0, arr: new Array(n) };
+      parts.set(id, p);
+      if (parts.size > 8) parts.delete(parts.keys().next().value); // drop stale partials
+    }
+    if (p.arr[i] === undefined) { p.arr[i] = d; p.got++; }
+    if (p.got < p.n) return null;
+    parts.delete(id);
+    try { return JSON.parse(p.arr.join('')); } catch { return null; }
+  };
+}
+
 /** Picks server mode when the Node server answers /healthz, else peer-to-peer. */
 export async function detectMode() {
   const forced = new URLSearchParams(location.search).get('mode');
@@ -177,7 +209,7 @@ export class HostTransport {
     const conn = {
       canCreate: false,
       send: (obj) => {
-        if (dc.open) dc.send(obj);
+        if (dc.open) sendFramed(dc, obj);
       },
     };
     const link = this.hub.connect(conn);
@@ -189,7 +221,9 @@ export class HostTransport {
       link.close();
     };
     this.guests.add(dc);
-    dc.on('data', (msg) => {
+    const assemble = makeAssembler();
+    dc.on('data', (raw) => {
+      const msg = assemble(raw);
       if (msg && typeof msg === 'object' && typeof msg.type === 'string') link.message(msg);
     });
     dc.on('close', close);
@@ -286,10 +320,12 @@ export class GuestTransport {
       this.everConnected = true;
       this.giveUpAt = null;
       this.onStatus(true);
-      dc.send(this.hello);
-      for (const m of this.queue.splice(0)) dc.send(m);
+      sendFramed(dc, this.hello);
+      for (const m of this.queue.splice(0)) sendFramed(dc, m);
     });
-    dc.on('data', (msg) => {
+    const assemble = makeAssembler();
+    dc.on('data', (raw) => {
+      const msg = assemble(raw);
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'joined') {
         // Next time (reconnect) resume as the same player instead of joining again.
@@ -326,7 +362,7 @@ export class GuestTransport {
   }
 
   send(msg) {
-    if (this.dc?.open) this.dc.send(msg);
+    if (this.dc?.open) sendFramed(this.dc, msg);
     else this.queue.push(msg);
   }
 
