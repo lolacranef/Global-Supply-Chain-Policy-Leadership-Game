@@ -41,6 +41,7 @@ const P = {
   mine: 'M3 20h18 M6 20l4-9 3 4 2-3 4 8 M14 6l3-3 M15 3l3 3 M16.5 4.5L12 9',
   court: 'M4 9h16 M12 4l8 5H4z M6 9v8 M10 9v8 M14 9v8 M18 9v8 M4 20h16',
   ship: 'M3 16l2 4h14l2-4z M6 16V9h12v7 M9 9V5h6v4 M12 2v3',
+  territory: 'M5 21V4 M5 4h12l-2.5 4L17 12H5',
   chart: 'M4 20V4 M4 20h16 M7 15l4-4 3 3 5-6',
   factory: 'M3 21h18 M4 21V10l5 3v-3l5 3V6h6v15',
   storm: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M12 3c4 2 5 5 3 7 M12 21c-4-2-5-5-3-7',

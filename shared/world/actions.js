@@ -2,6 +2,7 @@
 // Params: target (country id or 'ALL'), chain (chain id or 'all'), stage (0–2).
 
 import { CHAIN_IDS, COUNTRY_IDS, getChain, getCountry } from './data.js';
+import { getTerritory } from './territory.js';
 
 export const ACTIONS_PER_ROUND = 2;
 
@@ -72,6 +73,11 @@ export const ACTIONS = [
     params: [], cost: 0,
   },
   {
+    id: 'territory', group: 'Territory', icon: '🚩', label: 'Take control of a territory',
+    blurb: 'Take a chokepoint or mineral region by deal or by force. Pays every round you hold it, but carries real-world risks, and may anger your allies. Counts as your whole turn.',
+    params: ['territory', 'mode'], cost: 0,
+  },
+  {
     id: 'repealLaw', group: 'Transparency', icon: '↩️', label: 'Repeal due-diligence law',
     blurb: 'Drop the disclosure law and its compliance cost. Supplier maps you have already built stay.',
     params: [], cost: 0,
@@ -99,6 +105,12 @@ export function normalizeAction(c, raw) {
     } else if (p === 'chainOrAll') {
       if (v !== 'all' && !CHAIN_IDS.includes(v)) throw new Error(`${def.label}: choose a supply chain.`);
       out.chain = v;
+    } else if (p === 'territory') {
+      if (!getTerritory(v)) throw new Error(`${def.label}: choose a territory.`);
+      out.territory = v;
+    } else if (p === 'mode') {
+      if (v !== 'deal' && v !== 'seize') throw new Error(`${def.label}: choose a deal or force.`);
+      out.mode = v;
     } else if (p === 'stage') {
       const s = Number(v);
       if (![0, 1, 2].includes(s)) throw new Error(`${def.label}: choose a stage.`);
@@ -113,6 +125,7 @@ export function normalizeActions(c, list) {
     throw new Error(`Choose ${ACTIONS_PER_ROUND} policies.`);
   }
   const actions = list.map((a) => normalizeAction(c, a));
+  if (actions.some((a) => a.type === 'territory') && actions.length > 1) throw new Error('Taking a territory is your whole turn.');
   const keys = actions.map((a) => JSON.stringify(a));
   if (new Set(keys).size !== keys.length) throw new Error('Pick two different policies.');
   return actions;
@@ -132,6 +145,7 @@ export function describeAction(a) {
     case 'invest': return `Build ${getChain(a.chain).stages[a.stage].toLowerCase()} capacity`;
     case 'stockpile': return `Stockpile ${chain}`;
     case 'diplomacy': return `Diplomatic outreach to ${who}`;
+    case 'territory': return `${a.mode === 'seize' ? 'Seize' : 'Deal for'} ${getTerritory(a.territory)?.name}`;
     default: return def.label;
   }
 }

@@ -19,7 +19,13 @@ The game walks you through each round one screen at a time. A mission bar along 
 
 Every step stays clickable if you want to jump around.
 
-**A live narrator explains as you go.** Each step opens with one big line of text and a graphic (a glowing icon, a huge number with an arrow, effect bars or a leader portrait). It types itself in and steps through two or three short points, such as the crisis, your worst weak spot and your move. On the decision step it reacts live: hover a response and it shows what that response does to your four scores. Longer text (game-theory notes, the virtual leaders' Monte Carlo reasoning, background reading on the home page) is tucked behind "more" toggles.
+**A live narrator explains as you go.** Each step opens with one big line of text and a graphic (a glowing icon, a huge number with an arrow, effect bars or a leader portrait). It types itself in and steps through two or three short points, such as the crisis, your worst weak spot and your move. On the decision step it reacts live: hover a card and it lists the clues that matter for it. Longer text (game-theory notes, the virtual leaders' reasoning, background reading on the home page) is tucked behind "more" toggles.
+
+**No card is the right answer.** The game never forecasts a card's score. How well each response works depends on the situation, read from clues on screen: is that supply disrupted, do you already have a stockpile, is a flagged source in your supply, how many rounds are left, can you afford new plants, how much do you trust your rival, and what did your rivals play this round. A situation strip under the crisis card shows them, and **All clues** opens the full list. Each card also carries a hidden weight that cancels its built-in edge, so across many games every response wins some of the time (`npm run balance`). After the reveal, **Why it played out** shows what every card would have scored against the moves rivals really made, and why.
+
+**Territories.** Each crisis also deals a territory card: a maritime chokepoint (Bab-el-Mandeb, Malacca, the Taiwan Strait, Panama, Hormuz) or a mineral region (Congo's copper-cobalt belt, Greenland, Kachin, the Lithium Triangle, Sulawesi nickel). Take it **by deal** (cheaper, smaller bonus) or **by force** (bigger bonus, an ethics hit, sharper political risk, and the only way to take one someone else holds). Only one country holds each territory. The card shows its bonus each round you hold it, its real-world weather and political risks (such as Houthi attacks on Red Sea shipping, the 2023 Panama Canal drought or Indonesia's nickel export ban), and whether it goes against a real-world ally's interests. An objecting ally pushes back every round you hold it, and the card does not say how much that costs, so a grab can lose more than it gains. A territory move is your whole turn.
+
+**Fair virtual leaders.** Computer-run countries play by the same rules: they read the same clues, choose from the same cards (territory included), cannot see forecasts or anyone's moves, misjudge like people do, and score their operations unevenly. They pick the best card about half the time, against a third for random picks.
 
 **You are the leader.** Your codename leads your country's cabinet, and the game keeps you at the center:
 
@@ -152,12 +158,15 @@ npm run sim:world        # all-computer balance check: ratings, wins, agendas, w
                          #   options: --games 60 --rounds 8 --sims 6 --seed 1
 npm run sim              # Monte Carlo study of the Trump profile's odds
 npm run build:map        # regenerate public/viz/map-data.js from Natural Earth (dev dependencies)
+npm run balance          # how often each response card is the best play; --write recalibrates the hidden card weights
 ```
 
 ```
 server/index.js        Node server mode: static files + WebSocket endpoint (/ws)
 shared/world/          The simulation: countries, facilities, actions, events, virtual leaders (ai.js),
-                       game theory (strategy.js), scoring, agendas, enforcement operations
+                       game theory (strategy.js), scoring, agendas, enforcement operations,
+                       situational payoffs (fit.js), hidden card weights (card-weights.js),
+                       territories (territory.js)
 shared/game.js         Room: lobby → decide → resolve → final
 shared/hub.js          Routes protocol messages between connections and rooms
 shared/engine.js       Profile odds (used for leader-driven computer moves)

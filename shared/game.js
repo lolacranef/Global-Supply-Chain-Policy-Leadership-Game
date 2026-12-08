@@ -11,6 +11,7 @@ import { World } from './world/sim.js';
 import { EVENTS, getEvent } from './world/events.js';
 import { chooseAI, candidatePool, PROFILE_RESPONSES, aiOpScore } from './world/ai.js';
 import { cardIndex, situation } from './world/fit.js';
+import { getTerritory, territoryCard, TERRITORIES } from './world/territory.js';
 import { normalizeActions, normalizeAction, ACTIONS, ACTIONS_PER_ROUND } from './world/actions.js';
 import { COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, REGIONS, TIER_LABEL, RISK_HIGH } from './world/data.js';
 import { METRICS } from './world/sim.js';
@@ -212,6 +213,7 @@ export class Room {
     this.order = (this.settings.order === 'shuffle' ? shuffle(ids, this.rng) : ids).slice(0, this.settings.rounds);
     this.agendas = drawAgendas(this.rng);
     this.world.s.fit = true; // policies pay off according to the situation (shared/world/fit.js)
+    this.world.s.seed = Math.floor(this.rng() * 1e9); // territory risk dice
     this.beginRound(0);
   }
 
@@ -371,7 +373,7 @@ export class Room {
     const why = this.explain(actions, event, humans);
     const report = this.world.resolveRound(actions, event);
     for (const [c, x] of Object.entries(why)) {
-      x.mine = (report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good }));
+      x.mine = [...(report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })), ...(report.territory?.[c] ?? [])];
       x.actual = Math.round((report.after[c].score - report.before[c].score) * 10) / 10;
     }
     report.why = why;
@@ -393,14 +395,20 @@ export class Room {
   explain(actions, event, humans) {
     const out = {};
     if (!event?.dilemma) return out;
+    const t = getTerritory(event.territory);
     for (const c of humans) {
       const played = actions[c] ?? [];
       const rival = mainRival(this.world, c);
       const opFor = (type) => played.find((a) => a.type === type)?.op ?? DEFAULT_OP;
       const base = this.world.metrics(c).score;
-      const cards = event.dilemma.options.map((o) => {
+      const options = event.dilemma.options.map((o) => ({ label: o.label, tag: o.tag, raw: o.actions }));
+      const card = t ? territoryCard(t, c, this.world.s.territories) : null;
+      for (const m of card?.modes ?? []) {
+        if (m.open) options.push({ label: `${m.mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, tag: 'Territory', raw: [{ type: 'territory', territory: t.id, mode: m.mode }], territory: true });
+      }
+      const cards = options.map((o) => {
         const own = [];
-        for (const raw of o.actions) {
+        for (const raw of o.raw) {
           try {
             const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
             own.push(opKind(a.type) ? { ...a, op: opFor(a.type) } : a);
@@ -410,13 +418,14 @@ export class Room {
         }
         const sim = this.world.clone();
         const r = sim.resolveRound({ ...actions, [c]: own }, event);
-        return {
-          label: o.label, tag: o.tag,
-          score: Math.round((r.after[c].score - base) * 10) / 10,
-          reasons: (r.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })),
-        };
+        const reasons = (r.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good }));
+        // Territory cards explain the grab and its first round; other cards skip upkeep that happens either way.
+        if (o.territory) reasons.push(...(r.territory?.[c] ?? []).filter((x) => x.why.includes(t.name)));
+        if (!reasons.length) reasons.push({ why: 'Nothing about the situation helped or hurt this response.', good: true });
+        return { label: o.label, tag: o.tag, territory: Boolean(o.territory), score: Math.round((r.after[c].score - base) * 10) / 10, reasons };
       });
-      out[c] = { played: cardIndex(event, played), cards };
+      const ti = played[0]?.type === 'territory' ? options.findIndex((o) => o.territory && o.raw[0].mode === played[0].mode && played[0].territory === t?.id) : -1;
+      out[c] = { played: ti >= 0 ? ti : cardIndex(event, played), cards };
     }
     return out;
   }
@@ -571,6 +580,8 @@ export class Room {
     if (this.event) {
       const e = this.event;
       snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, focus: e.focus, place: e.place, text: e.text, bullets: e.bullets, dilemma: e.dilemma };
+      const t = getTerritory(e.territory);
+      if (t) snap.event.territory = territoryCard(t, myCountry ?? 'US', this.world.s.territories);
     }
     if (this.phase === 'decide' && myCountry) {
       const d = this.decisions[myCountry];
@@ -613,4 +624,5 @@ const STATIC = {
   tierLabels: TIER_LABEL,
   riskHigh: RISK_HIGH,
   events: EVENTS.map((e) => ({ id: e.id, title: e.title, icon: e.icon, art: e.art, category: e.category, place: e.place })),
+  territories: TERRITORIES.map((t) => ({ id: t.id, name: t.name, place: t.place, kind: t.kind, chain: t.chain, loc: t.loc })),
 };

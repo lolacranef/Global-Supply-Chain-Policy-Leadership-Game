@@ -4,7 +4,7 @@ import { World } from '../shared/world/sim.js';
 import { EVENTS, getEvent } from '../shared/world/events.js';
 import { chooseAI } from '../shared/world/ai.js';
 import { NODES, CHAINS, COUNTRY_IDS, COUNTRIES } from '../shared/world/data.js';
-import { ACTIONS, normalizeAction, describeAction } from '../shared/world/actions.js';
+import { ACTIONS, normalizeAction, normalizeActions, describeAction } from '../shared/world/actions.js';
 import { mulberry32 } from '../shared/engine.js';
 import { getLeader } from '../shared/leaders/index.js';
 import { PROFILE_RESPONSES } from '../shared/world/ai.js';
@@ -89,12 +89,12 @@ test('events apply: revelations, disruptions and end-of-round fallout', () => {
 
 test('every action validates with sensible params', () => {
   for (const def of ACTIONS) {
-    const raw = { type: def.id, target: 'CN', chain: 'battery', stage: 1 };
+    const raw = { type: def.id, target: 'CN', chain: 'battery', stage: 1, territory: 'malacca', mode: 'deal' };
     assert.doesNotThrow(() => normalizeAction('US', raw), def.id);
   }
 });
 
-test('computer players always return two valid policies, every event', () => {
+test('computer players always return a valid turn (two policies, or one territory move), every event', () => {
   const rng = mulberry32(5);
   for (let g = 0; g < 20; g++) {
     const w = new World();
@@ -102,10 +102,10 @@ test('computer players always return two valid policies, every event', () => {
       w.startRound(e);
       const all = {};
       for (const c of COUNTRY_IDS) {
-        // Most games use the quick heuristic path; a few run the full Monte Carlo deliberation.
-        const { actions } = chooseAI(w, c, e, rng, { sims: g < 2 ? 2 : 0 });
-        assert.equal(actions.length, 2, `${c} in ${e.id}`);
-        for (const a of actions) assert.doesNotThrow(() => normalizeAction(c, a));
+        const { actions } = chooseAI(w, c, e, rng);
+        const territory = actions.some((a) => a.type === 'territory');
+        assert.equal(actions.length, territory ? 1 : 2, `${c} in ${e.id}`);
+        assert.doesNotThrow(() => normalizeActions(c, actions), `${c} in ${e.id}`);
         all[c] = actions;
       }
       w.resolveRound(all, e);
@@ -187,7 +187,9 @@ test('virtual leaders pick a response card from the visible clues, like a player
     const d = r.deliberation;
     assert.equal(d.persona, persona);
     assert.equal(d.sims, 0, 'no peeking at the simulation');
-    assert.equal(d.options.length, e.dilemma.options.length, 'the same three cards a player sees');
+    // The same cards a player sees: three responses, plus the territory by deal or by force
+    // (unless a profile move already used part of the turn: a territory takes the whole turn).
+    assert.equal(d.options.length, e.dilemma.options.length + (r.profileMove ? 0 : 2), 'the same cards a player sees');
     const p = d.options.reduce((a, o) => a + o.p, 0);
     assert.ok(Math.abs(p - 1) < 0.01, 'option odds sum to 1');
     assert.deepEqual(d.options[d.choice].text, r.actions.map((a) => describeAction(a)));
@@ -248,4 +250,44 @@ test('every crisis dilemma option is two valid, distinct policies for every coun
       }
     }
   }
+});
+
+test('territories: one holder, force beats a deal, real risks, and allies object', async () => {
+  const { TERRITORIES, objectors, territoryCard } = await import('../shared/world/territory.js');
+  const w = new World();
+  w.s.seed = 1;
+  const e = getEvent('tariffs-struck-down');
+  w.startRound(e);
+  // The U.S. and Mexico both go for the Panama Canal: force beats a deal.
+  const r = w.resolveRound({ MX: [{ type: 'territory', territory: 'panama', mode: 'deal' }], US: [{ type: 'territory', territory: 'panama', mode: 'seize' }] }, e);
+  assert.equal(w.s.territories.panama?.holder ?? 'lost', w.s.territories.panama ? 'US' : 'lost');
+  assert.ok(r.territory.MX.some((x) => /beat you/.test(x.why)), 'the loser is told why');
+  assert.deepEqual(objectors('US', TERRITORIES.find((t) => t.id === 'panama')), ['MX'], 'the ally whose interests it goes against');
+  assert.deepEqual(objectors('CN', TERRITORIES.find((t) => t.id === 'malacca')), [], 'China has no treaty allies among the seats');
+  const card = territoryCard(TERRITORIES.find((t) => t.id === 'panama'), 'MX', w.s.territories);
+  if (w.s.territories.panama) {
+    assert.equal(card.modes.find((m) => m.mode === 'deal').open, false, 'only one holder: a deal is off the table once it is held');
+    assert.equal(card.modes.find((m) => m.mode === 'seize').open, true, 'but it can be taken by force');
+  }
+  assert.ok(TERRITORIES.every((t) => t.risks.length >= 2 && t.risks.some((x) => x.kind === 'weather' || x.kind === 'geopolitical')));
+});
+
+test('territories pay while held, and an objecting ally can cost more than the gain', async () => {
+  const { gainOf, TERRITORIES } = await import('../shared/world/territory.js');
+  const play = (c, id, mode) => {
+    const w = new World();
+    w.s.seed = 3;
+    const e = getEvent('typhoon');
+    w.startRound(e);
+    const before = w.metrics(c);
+    w.resolveRound({ [c]: [{ type: 'territory', territory: id, mode }] }, e);
+    return { w, before };
+  };
+  const t = TERRITORIES.find((x) => x.id === 'greenland');
+  assert.ok(gainOf(t, 'seize').security > gainOf(t, 'deal').security, 'force pays more');
+  // The EU takes Greenland by deal: no allied objection. The U.S. seizes it: the EU and Canada object.
+  const eu = play('EU', 'greenland', 'deal');
+  const us = play('US', 'greenland', 'seize');
+  assert.ok(eu.w.s.terrAdj.EU.security > 0);
+  assert.ok(us.w.s.terrAdj.US.prosperity < 0, 'allies pushing back outweigh the prosperity gain');
 });

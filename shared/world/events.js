@@ -4,6 +4,7 @@
 // players toward relevant policies.
 
 import { NODES } from './data.js';
+import { EVENT_TERRITORY, getTerritory } from './territory.js';
 
 const ASIA_LON = 60;
 
@@ -407,6 +408,8 @@ export const DILEMMAS = {
 for (const e of EVENTS) {
   e.dilemma = DILEMMAS[e.id];
   if (!e.dilemma) throw new Error(`events: missing dilemma for ${e.id}`);
+  e.territory = EVENT_TERRITORY[e.id];
+  if (!getTerritory(e.territory)) throw new Error(`events: missing territory for ${e.id}`);
 }
 
 export const getEvent = (id) => EVENTS.find((e) => e.id === id);

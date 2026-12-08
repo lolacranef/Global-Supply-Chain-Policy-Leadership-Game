@@ -53,6 +53,7 @@ export function situation(w, c, event) {
     hitBy: [...(s.hitBy?.[c] ?? [])],
     club: s.club.filter((m) => m !== c),
     inClub: s.club.includes(c),
+    holdings: Object.entries(s.territories ?? {}).filter(([, h]) => h.holder === c).map(([id, h]) => ({ id, mode: h.mode })),
   };
 }
 

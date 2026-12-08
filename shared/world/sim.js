@@ -17,6 +17,7 @@ import { getAction, describeAction } from './actions.js';
 import { opQuality } from './ops.js';
 import { policyFit, situation, cardIndex } from './fit.js';
 import { CARD_WEIGHTS } from './card-weights.js';
+import { settleTerritories } from './territory.js';
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -43,6 +44,8 @@ export class World {
     this.s.leak ??= per(() => ({})); // importer -> ban key -> share that slips past enforcement
     this.s.spent ??= per(() => 0); // policy costs paid, for the efficiency score
     this.s.fitAdj ??= per(() => ({ security: 0, transparency: 0 })); // situational fit (see fit.js), fades over time
+    this.s.territories ??= {}; // territory id -> { holder, mode, since } (see territory.js)
+    this.s.terrAdj ??= per(() => ({ prosperity: 0, security: 0 })); // what held territories add this round
     this.log = null; // collects adjustments during a resolution
   }
 
@@ -258,11 +261,12 @@ export class World {
     const pics = CHAIN_IDS.map((k) => this.chainPicture(c, k));
     const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
     const adj = this.s.fitAdj?.[c] ?? { security: 0, transparency: 0 };
-    const security = clamp(100 * mean(pics.map((p) => p.security)) + adj.security);
+    const terr = this.s.terrAdj?.[c] ?? { prosperity: 0, security: 0 };
+    const security = clamp(100 * mean(pics.map((p) => p.security)) + adj.security + terr.security);
     const transparency = clamp(100 * mean(pics.flatMap((p) => p.stages.map((x) => x.transparency))) + adj.transparency);
     const exposure = mean(pics.flatMap((p) => p.stages.map((x) => x.risk)));
     const ethics = clamp(100 * (1 - 1.4 * exposure) + (this.s.laws[c] ? 4 : 0) + this.s.ethicsAdj[c]);
-    const prosperity = this.s.prosperity[c];
+    const prosperity = clamp(this.s.prosperity[c] + terr.prosperity);
     const score = (prosperity + security + transparency + ethics) / 4;
     // Resilience (not part of the score): how diversified the supply is, for the long-term rating.
     const resilience = clamp(100 * mean(pics.map((p) => (1 - p.concentration) * Math.min(1, p.bottleneck + 0.15))));
@@ -340,6 +344,7 @@ export class World {
 
     for (const c of COUNTRY_IDS) {
       for (const a of actions[c] ?? []) {
+        if (a.type === 'territory') continue; // settled below (territory.js)
         const def = getAction(a.type);
         const cost = def.cost;
         let note = '';
@@ -448,6 +453,8 @@ export class World {
       this.s.depth[c][k] = Math.min(2, this.s.depth[c][k] + 1);
     }
 
+    const territory = settleTerritories(this, actions, trust, hitBy, headlines);
+
     event?.resolve?.(this, actions);
 
     // Economy settles toward its new target.
@@ -473,7 +480,7 @@ export class World {
     this.s.history.push({ round: this.s.round, metrics: after });
     const adjustments = this.log;
     this.log = null;
-    return { round: this.s.round, event: event?.id ?? null, headlines, adjustments, before, after, beforeStatus, fit };
+    return { round: this.s.round, event: event?.id ?? null, headlines, adjustments, before, after, beforeStatus, fit, territory };
   }
 
   /** Statuses of every facility for every country (used to animate what changed). */
@@ -503,6 +510,7 @@ export class World {
       trust: this.s.trust,
       stockpile: this.s.stockpile,
       revealed: this.s.revealed,
+      territories: this.s.territories,
     };
   }
 

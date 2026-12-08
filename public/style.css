@@ -1592,3 +1592,58 @@ input, select { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.
 @media (max-height: 1000px) { .game .ccard .cc-art { display: none; } }
 /* the "build your own plan" switch lives in the bottom button row, not floating over the table */
 @media (min-width: 1100px) and (min-height: 640px) { .game .hand-area:has(.policy-desk:not(.custom)) .hand-toggle { display: none; } }
+
+/* Territory card: a fourth card in the hand, take it by deal or by force */
+.terr-card { cursor: default; border-color: rgba(255, 181, 71, 0.45) !important; background: linear-gradient(170deg, #2b2340, #120f24 70%) !important; gap: 0.35rem !important; }
+.terr-card.contested { border-color: rgba(255, 99, 99, 0.55) !important; }
+.terr-card .dl-label { font-size: 1.02rem !important; }
+.terr-status { color: var(--ink-3); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; }
+.terr-place { color: var(--ink-2); display: inline-flex; align-items: center; gap: 0.2rem; font-size: 0.72rem; }
+.terr-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem; }
+.terr-mode { display: grid; gap: 0.1rem; justify-items: start; text-align: left; padding: 0.35rem 0.45rem; border-radius: 0.5rem; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 0.7rem; line-height: 1.2; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line-2); color: var(--ink); }
+.terr-mode b { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.terr-mode.seize b { color: #ff8a7a; }
+.terr-mode.deal b { color: var(--blue); }
+.terr-mode small { font-size: 0.64rem; }
+.terr-mode:hover:not(:disabled) { border-color: var(--amber, #f5a623); background: rgba(255, 181, 71, 0.08); }
+.terr-mode.chosen { border-color: var(--good); box-shadow: 0 0 0 1px var(--good) inset; }
+.terr-mode:disabled { opacity: 0.4; cursor: not-allowed; }
+.terr-ally { font-weight: 700; font-size: 0.7rem; line-height: 1.25; }
+.terr-ally.bad { color: #ff8a7a; }
+.terr-ally.good { color: var(--good); }
+.terr-risks { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.18rem; font-size: 0.64rem; line-height: 1.25; color: var(--ink-2); }
+.terr-risks li { display: grid; grid-template-columns: 0.5rem 1fr; gap: 0.3rem; align-items: start; }
+.terr-risks li i { width: 0.45rem; height: 0.45rem; border-radius: 50%; margin-top: 0.2rem; background: var(--good); }
+.terr-risks li.lvl-medium i { background: var(--amber, #f5a623); }
+.terr-risks li.lvl-high i { background: var(--crit); }
+/* four cards in the docked hand */
+@media (min-width: 1100px) and (min-height: 640px) {
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) { width: 50rem; left: calc(50% + 6.5rem); }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .dl-card { width: 11.6rem; }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .terr-card { width: 13rem; }
+}
+.game .dl-opts:has(> .terr-card) .dl-card:nth-child(2) { transform: perspective(900px) rotate(-1.5deg) translateY(2px) rotateX(var(--rx)) rotateY(var(--ry)); }
+.game .dl-opts:has(> .terr-card) .dl-card:nth-child(3) { transform: perspective(900px) rotate(1.5deg) translateY(2px) rotateX(var(--rx)) rotateY(var(--ry)); }
+.game .dl-opts:has(> .terr-card) .terr-card { transform: perspective(900px) rotate(5deg) translateY(10px) rotateX(var(--rx)) rotateY(var(--ry)); }
+.game .dl-opts .terr-card:hover, .game .dl-opts .terr-card:focus-within { transform: perspective(900px) translateY(-18px) scale(1.04) !important; z-index: 2; }
+.game .dl-opts .terr-card:has(.terr-mode.chosen) { transform: perspective(900px) translateY(-26px) scale(1.06) !important; z-index: 3; }
+.terr-card .terr-mode { border-radius: 0.5rem !important; padding: 0.35rem 0.45rem !important; min-height: 0 !important; text-transform: none !important; letter-spacing: 0 !important; box-shadow: none; }
+.terr-card .terr-mode small { font-size: 0.66rem; font-family: var(--mono, ui-monospace, monospace); }
+@media (min-width: 1100px) and (min-height: 640px) {
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) { width: 45rem; left: calc(50% + 7.6rem); }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .dl-card { width: 10.4rem; }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .terr-card { width: 12rem; }
+}
+.terr-cap { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--ink-3); }
+@media (min-width: 1100px) and (min-height: 640px) {
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) { width: 42rem; left: calc(50% + 7.4rem); }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .dl-card { width: 9.8rem; }
+  .game .hand-area:has(.terr-card):has(.policy-desk:not(.custom)) .terr-card { width: 11.2rem; aspect-ratio: auto; }
+  /* the territory card has more to read: it rises further when you hover it */
+  .game .hand-area:has(.policy-desk:not(.custom)) .dl-opts .terr-card:hover,
+  .game .hand-area:has(.policy-desk:not(.custom)) .dl-opts .terr-card:focus-within { transform: perspective(900px) translateY(-7.5rem) scale(1.04) !important; }
+}
+@media (min-width: 1100px) and (min-height: 640px) {
+  /* the taller territory card must not push the resting hand down: peek the same amount as before */
+  .game .hand-area:has(.policy-desk:not(.custom)) .dl-opts:has(> .terr-card):not(:hover):not(:focus-within) { transform: translateY(8.4rem); }
+}

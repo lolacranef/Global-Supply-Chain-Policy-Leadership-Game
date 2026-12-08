@@ -20,6 +20,7 @@ import { ACTIONS_PER_ROUND, normalizeAction, describeAction } from './actions.js
 import { METRICS } from './sim.js';
 import { mainRival } from './strategy.js';
 import { policyFit, situation } from './fit.js';
+import { getTerritory, territoryCard, TERRITORY_SCALE } from './territory.js';
 
 const clamp = (v) => Math.max(0, Math.min(100, v));
 
@@ -108,7 +109,7 @@ PROFILE_RESPONSES.trump.persona = {
   weights: { prosperity: 1.6, security: 1.4, transparency: 0.4, ethics: 0.3 },
   // Leverage-first (26.7% of profile decisions), shareholder state (10.3%),
   // transactional and rapport deals; disclosure mandates sit outside his patterns.
-  affinity: { tariff: 1.4, exportControl: 0.8, invest: 1.0, diplomacy: 0.3, forcedLaborBan: 0.3, dueDiligence: -1.2, liftTariffs: -0.6, joinClub: -0.3 },
+  affinity: { tariff: 1.4, exportControl: 0.8, invest: 1.0, diplomacy: 0.3, forcedLaborBan: 0.3, dueDiligence: -1.2, liftTariffs: -0.6, joinClub: -0.3, territory: 0.6 },
   temperature: 1.1,
   // Bond yields are the most reliable brake: under market stress, escalation loses appeal.
   adjust(meters, affinity) {
@@ -141,7 +142,46 @@ export const AI_CONFIG = { sims: 0 };
  * of each option (in score points), set so computer-run leaders read the clues about as well as
  * an attentive human player: better than chance, far from perfect.
  */
-export const JUDGMENT = { noise: 0.9, temperature: 0.8 };
+export const JUDGMENT = {
+  noise: 0.9, temperature: 0.8,
+  // What a response card is typically worth per round over the rest of the game (measured by
+  // tools/balance-cards.js), so cards and territories are weighed on the same scale.
+  cardBase: 2.8,
+  // The same for a territory read: an experienced player's sense of what territories are usually
+  // worth, not knowledge of this particular situation. Set so virtual leaders take territories
+  // about as often as doing so is actually the best move (~12–18% of turns).
+  territoryBase: 3.2,
+  // The card hides what an ally's objection costs; leaders guess (per ally, per round, before scaling).
+  objectionGuess: { prosperity: 4, security: 2 },
+};
+
+const LEVEL_P = { low: 0.12, medium: 0.22, high: 0.35 };
+
+/**
+ * A leader's read of a territory card: its average worth per round over the rest of the game,
+ * in score points, from what the card shows (bonus, cost of taking it, risk levels, the ally
+ * warning). The ally objection's real cost is hidden, so it is a guess.
+ */
+function readTerritory(card, mode, sit, weights, wsum) {
+  const m = card.modes.find((x) => x.mode === mode);
+  const k = TERRITORY_SCALE.value;
+  const per = { prosperity: 0, security: 0, ethics: 0, transparency: 0 };
+  for (const [key, v] of Object.entries(m.gain)) per[key] += v;
+  per.prosperity -= JUDGMENT.objectionGuess.prosperity * k * card.objectors.length;
+  per.security -= JUDGMENT.objectionGuess.security * k * card.objectors.length;
+  let survive = 1;
+  for (const r of card.risks) {
+    const p = LEVEL_P[r.level[mode]];
+    per.security -= p * 4 * k * 0.5;
+    if (r.canLose) survive *= 1 - p * 0.3;
+  }
+  const n = sit.roundsLeft + 1;
+  let held = 0;
+  for (let i = 0; i < n; i++) held += survive ** i;
+  const weigh = (d) => METRICS.reduce((a, key) => a + (weights[key] * (d[key] ?? 0)) / wsum, 0);
+  // Score is the mean of four metrics; weights already average them, so weigh() is in score points.
+  return { value: (weigh(per) * held) / n + (weigh(m.take) * 2.5) / n, d: per };
+}
 
 /**
  * Choose policies for a computer-run country.
@@ -196,7 +236,8 @@ export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
       delete deliberation.plan;
     }
   }
-  if (actions.length < ACTIONS_PER_ROUND) {
+  // A territory move is the whole turn; otherwise top up to a full plan.
+  if (actions.length < ACTIONS_PER_ROUND && !actions.some((a) => a.type === 'territory')) {
     const cands = opts.pool?.[c] ? [...opts.pool[c]] : genericCandidates(w, c, event, biasFor(c, leader));
     while (actions.length < ACTIONS_PER_ROUND && cands.length) {
       const pick = weightedPick(cands, rng);
@@ -235,7 +276,18 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     for (const f of fits) for (const [m, v] of Object.entries(f.d)) d[m] += v;
     const read = METRICS.reduce((a, m) => a + (persona.weights[m] * d[m]) / wsum, 0);
     const lean = plan.reduce((a, x) => a + (affinity[x.type] ?? 0), 0) / 2;
-    options.push({ label: o.label, actions: plan, text: plan.map(describeAction), eu: read + lean + gauss(rng) * JUDGMENT.noise, d });
+    options.push({ label: o.label, actions: plan, text: plan.map(describeAction), eu: JUDGMENT.cardBase + read + lean + gauss(rng) * JUDGMENT.noise, d });
+  }
+  // The territory card in play this round, if any.
+  const t = event.territory && getTerritory(event.territory);
+  if (t && !fixed.length) {
+    const card = territoryCard(t, c, w.s.territories ?? {});
+    for (const m of card.modes) {
+      if (!m.open) continue;
+      const { value, d } = readTerritory(card, m.mode, sit, persona.weights, wsum);
+      const lean = (affinity.territory ?? 0) + (m.mode === 'seize' ? (affinity.tariff ?? 0) / 2 - 0.5 : 0);
+      options.push({ label: `${m.mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, actions: [{ type: 'territory', territory: t.id, mode: m.mode }], text: [describeAction({ type: 'territory', territory: t.id, mode: m.mode })], eu: JUDGMENT.territoryBase + value + lean + gauss(rng) * JUDGMENT.noise, d });
+    }
   }
   if (!options.length) return null;
   const top = Math.max(...options.map((o) => o.eu));

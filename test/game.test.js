@@ -185,7 +185,7 @@ test('forecasts are hidden in play; the reveal explains what every card would ha
   }
   assert.equal(room.phase, 'resolve');
   const why = room.snapshotFor(a.id).report.why;
-  assert.equal(why.cards.length, opts.length);
+  assert.equal(why.cards.length, opts.length + 2, 'three responses plus the territory by deal or by force');
   assert.equal(why.played, 0, 'the played card is recognised');
   assert.ok(why.cards.every((c) => Number.isFinite(c.score) && c.reasons.length >= 1), 'every card gets a score and a reason');
   assert.equal(why.cards[0].score, why.actual, 'the played card\'s what-if matches what really happened');

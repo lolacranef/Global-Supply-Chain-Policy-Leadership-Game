@@ -1121,7 +1121,7 @@ function renderDecide() {
         : state.you?.isHost ? h('button', { class: 'ghost', onclick: () => send({ type: 'resolve' }) }, 'Force the reveal (host)') : h('span', { class: 'small muted' }, 'Waiting for the other leaders…'))
     : h('button', { class: 'primary big lock-btn', onclick: () => {
         const max = state.actionsPerRound;
-        if (draft.slots.length < max) return toast('Pick a card from your hand first', true);
+        if (draft.slots.length < max && draft.slots[0]?.type !== 'territory') return toast('Pick a card from your hand first', true);
         send({ type: 'submit', actions: draft.slots });
         const after = doctrine([...movesOf(c), ...draft.slots], state.static.actions);
         signOrder({ country: countryOf(c), name: state.you?.name ?? 'Commander', round: state.round, lines: draft.slots.map((a) => `${actionDef(a.type).label}: ${describe(a)}`), doctrineTitle: after.title });
@@ -1203,6 +1203,8 @@ function defaultParams(def, c) {
     if (p === 'target' || p === 'targetOrAll') a.target = state.matrix?.rival ?? lowest.id;
     if (p === 'chain' || p === 'chainOrAll') a.chain = ui.chain;
     if (p === 'stage') a.stage = 0;
+    if (p === 'territory') a.territory = state.event?.territory?.id ?? state.static.territories[0].id;
+    if (p === 'mode') a.mode = 'deal';
   }
   return a;
 }
@@ -1220,6 +1222,8 @@ function paramControls(a, c, onChange) {
     if (p === 'chain') return sel('Chain', a.chain, chains, 'chain');
     if (p === 'chainOrAll') return sel('Chain', a.chain, [...chains, ['all', 'All chains']], 'chain');
     if (p === 'stage') return sel('Stage', a.stage, chainMeta(a.chain).stages.map((t, i) => [i, t]), 'stage', true);
+    if (p === 'territory') return sel('Territory', a.territory, state.static.territories.map((t) => [t.id, `${t.name} (${t.place})`]), 'territory');
+    if (p === 'mode') return sel('How', a.mode, [['deal', 'By deal'], ['seize', 'By force']], 'mode');
     return null;
   });
 }
@@ -1280,7 +1284,51 @@ function policyDesk(c) {
         h('span', { class: 'dl-icons' }, acts.map((a) => h('span', { title: `${actionDef(a.type).label}: ${describe(a)}` }, icon(a.type, 22)))),
         h('span', { class: 'dl-text small' }, o.text),
         h('span', { class: 'dl-shift' }, shiftOf(acts, state.static.actions)));
-      })));
+      }), state.event?.territory ? territoryCardEl(state.event.territory) : null));
+  };
+  const SHORT3 = { prosperity: 'Pros', security: 'Sec', ethics: 'Eth', transparency: 'Trans' };
+  /** The territory card: take it by deal or by force. Values up front; ally objections and risks flagged. */
+  const territoryCardEl = (t) => {
+    const name = (d) => countryOf(d).short;
+    const metric = { prosperity: 'Prosperity', security: 'Security', ethics: 'Ethics' };
+    const fx = (d, sign = '+') => Object.entries(d).map(([m, v]) => `${v > 0 ? sign : ''}${v} ${metric[m] ?? m}`).join(', ');
+    const allyLine = t.objectors.length
+      ? `${t.objectors.map(name).join(' and ')}, your ${t.objectors.length > 1 ? 'allies' : 'ally'}, ${t.objectors.length > 1 ? 'have' : 'has'} a stake here. They will object every round you hold it. You may lose more than you gain.`
+      : 'None of your allies has a stake here.';
+    const status = t.holder ? (t.holder === c ? 'Yours' : `Held by ${name(t.holder)}${t.holderMode === 'seize' ? ' (by force)' : ''}`) : 'Unclaimed';
+    const beat = (mode) => {
+      const m = t.modes.find((x) => x.mode === mode);
+      const risks = t.risks.map((r) => `${r.name} (${r.level[mode]} risk${r.canLose ? ', could cost you control' : ''})`).join('; ');
+      return { big: `${mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, small: `${t.pitch} Each round you hold it: ${fx(m.gain)}. Up front: ${fx(m.take)}. ${allyLine} Risks: ${risks}.`, graphic: orb(t.kind === 'chokepoint' ? 'ship' : 'mine', t.objectors.length ? 'warn' : 'info'), tone: t.objectors.length ? 'warn' : 'info' };
+    };
+    const modeBtn = (m) => {
+      const acts = [{ type: 'territory', territory: t.id, mode: m.mode }];
+      const chosen = same(draft.slots, acts);
+      return h('button', {
+        class: `terr-mode ${m.mode}${chosen ? ' chosen' : ''}`, disabled: !m.open,
+        title: m.open ? '' : t.holder === c ? 'You already hold it' : 'Only force can take a held territory',
+        onmouseenter: () => ui.narr?.say(beat(m.mode)), onfocus: () => ui.narr?.say(beat(m.mode)), onmouseleave: () => ui.narr?.say(ui.chosenBeat),
+        onclick: (e) => {
+          e.stopPropagation();
+          draft.slots.splice(0, draft.slots.length, ...acts);
+          ui.showHand = false;
+          ui.chosenBeat = { ...beat(m.mode), big: `You picked: ${m.mode === 'seize' ? 'seize' : 'a deal for'} ${t.name}`, small: 'This is your whole turn. Check the risks and your allies, then hit Play card.' };
+          ui.narr?.say(ui.chosenBeat);
+          redraw();
+        },
+      },
+      h('b', {}, m.mode === 'seize' ? (t.holder && t.holder !== c ? 'Force' : 'Seize') : 'Deal'),
+      ...Object.entries(m.gain).map(([k, v]) => h('small', { class: 'pos' }, `+${Math.round(v)} ${SHORT3[k]}`)),
+      ...Object.entries(m.take).map(([k, v]) => h('small', { class: 'neg' }, `${Math.round(v)} ${SHORT3[k]}`)));
+    };
+    return h('div', { class: `dl-card terr-card${t.objectors.length ? ' contested' : ''}`, 'data-tilt': '', onmouseenter: () => ui.narr?.say(beat('deal')) },
+      h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, t.kind === 'chokepoint' ? 'Chokepoint' : 'Mineral region'), h('span', { class: 'terr-status small' }, status)),
+      h('b', { class: 'dl-label' }, t.name),
+      h('span', { class: 'terr-place small' }, icon(t.kind === 'chokepoint' ? 'ship' : 'mine', 13), ` ${t.place}`),
+      h('div', { class: 'terr-cap' }, h('span', { class: 'pos' }, 'each round held'), ' · ', h('span', { class: 'neg' }, 'cost up front')),
+      h('div', { class: 'terr-modes' }, t.modes.map(modeBtn)),
+      h('div', { class: `terr-ally small ${t.objectors.length ? 'bad' : 'good'}` }, t.objectors.length ? `⚠ Against ${t.objectors.map(name).join(' & ')}'s interests (ally)` : '✓ No ally objects'),
+      h('ul', { class: 'terr-risks' }, t.risks.map((r) => h('li', { class: `lvl-${r.level.deal}` }, h('i', {}), r.name))));
   };
   ui.repaintDilemma = paintDilemma;
   const deskContent = () => {
@@ -1307,6 +1355,8 @@ function policyDesk(c) {
         return h('button', {
           class: `pcard${chosen ? ' chosen' : ''}`, disabled: full && !chosen, 'data-group': def.group, 'data-tilt': '',
           onclick: () => {
+            // Taking a territory is the whole turn.
+            if (def.id === 'territory' || draft.slots.some((x) => x.type === 'territory')) draft.slots.splice(0);
             if (draft.slots.length >= max || (chosen && def.id !== 'invest')) return;
             draft.slots.push(defaultParams(def, c));
             redraw();
@@ -1384,6 +1434,7 @@ function situationStrip() {
     chip(`Treasury ${Math.round(sit.prosperity)}`, sit.prosperity < 50 ? 'bad' : sit.prosperity >= 55 ? 'good' : ''),
     chip(`${countryOf(sit.rival).short} trust ${t}`, t < 45 ? 'bad' : t >= 60 ? 'good' : ''),
     chip(`Club: ${sit.club.length || 'empty'}`, sit.club.length >= 3 ? 'good' : ''),
+    ...(sit.holdings ?? []).map((x) => chip(`You hold ${state.static.territories.find((t) => t.id === x.id)?.name}`, 'good')),
     ...crisis.map((k) => {
       const x = sit.chains[k.id];
       return chip(`${k.name}: ${[x.disrupted ? 'disrupted' : 'flowing', x.stock ? 'stockpiled' : 'no stockpile', x.flagged ? 'flagged' : null, `${Math.round(x.mapped * 100)}% mapped`].filter(Boolean).join(', ')}`, x.disrupted || x.flagged ? 'warn' : '');
@@ -1620,6 +1671,7 @@ function whyPanel(why) {
   return h('section', { class: 'panel stack why' },
     h('div', { class: 'spread' }, h('h3', {}, 'Why it played out'), h('span', { class: 'small muted' }, 'Each card vs. what your rivals actually did')),
     h('p', { class: `why-verdict ${mine === best ? 'good' : 'warn'}` }, verdict),
+    why.cards.some((x) => x.territory) ? h('p', { class: 'small muted' }, 'Scores are for this round only. A territory you keep pays again every round, and its risks and your allies’ objections come back every round too.') : null,
     h('div', { class: 'why-cards' }, why.cards.map((x, i) => h('article', { class: `why-card${i === best ? ' best' : ''}${i === mine ? ' mine' : ''}` },
       h('div', { class: 'spread' }, h('span', { class: 'dl-tag' }, x.tag), h('b', { class: `mono ${x.score >= 0 ? 'pos' : 'neg'}` }, fmt(x.score))),
       h('b', {}, x.label),
