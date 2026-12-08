@@ -1,4 +1,4 @@
-// Leadership Forecast Desk — core simulation engine.
+// Chokepoint: core leader-profile engine (odds, meters, Monte Carlo).
 // Pure functions shared by the server (authoritative game), the browser client
 // (display helpers) and the Monte Carlo CLI. No DOM or Node APIs in here.
 

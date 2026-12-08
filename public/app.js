@@ -424,7 +424,7 @@ function renderHome() {
       globeHost,
       h('div', { class: 'hero-copy' },
         h('div', { class: 'kicker' }, h('i', { class: 'live-dot' }), 'Supply-chain intelligence · multiplayer strategy'),
-        h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Supply Shock')),
+        h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Chokepoint')),
         h('div', { class: 'spaced' }, 'Intelligence briefing'),
         h('p', { class: 'hero-lead' }, 'Lead a nation. Survive 8 supply-chain crises. Beat 6 rival leaders.'),
         h('div', { class: 'join-card' },
@@ -1593,7 +1593,7 @@ function renderResolve() {
         const seats = state.countries.map((cc) => ({
           country: cc, mine: cc.id === c,
           delta: state.world.metrics[cc.id].score - r.before[cc.id].score,
-          moves: r.headlines.filter((hl) => hl.country === cc.id && hl.kind === 'policy'),
+          moves: r.headlines.filter((hl) => hl.country === cc.id && (hl.kind === 'policy' || hl.kind === 'territory')),
         }));
         const tableEl = roundTable(seats, { onPick: showSeat });
         requestAnimationFrame(() => showSeat(seats.find((x) => x.mine) ?? seats[0]));

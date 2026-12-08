@@ -1,7 +1,7 @@
 {
   "name": "global-supply-chain-policy-leadership-game",
   "version": "1.0.0",
-  "description": "Global Supply Chain Policy & Leadership Game: a multiplayer policy game about trade, supply-chain transparency and ethical sourcing.",
+  "description": "Chokepoint: the global supply-chain leadership game. A multiplayer policy game about trade, supply-chain transparency and ethical sourcing.",
   "type": "module",
   "main": "server/index.js",
   "scripts": {

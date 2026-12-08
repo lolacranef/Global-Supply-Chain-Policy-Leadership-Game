@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<!-- Source of public/og-image.png (the social preview). To regenerate: copy this file into public/, open it at 1200x630 on the local server, screenshot, then delete the copy. -->
+<html lang="en"><head><meta charset="utf-8" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400..900&family=Space+Grotesk:wght@300..700&family=JetBrains+Mono:wght@400..800&display=swap" />
+<style>
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: #05060d; }
+  .card { position: relative; width: 1200px; height: 630px; overflow: hidden; color: #eef3ff; font-family: 'Space Grotesk', sans-serif;
+    background: radial-gradient(ellipse 60% 70% at 78% 50%, rgba(61,224,208,0.16), transparent 70%), radial-gradient(ellipse 50% 60% at 10% 100%, rgba(140,80,255,0.28), transparent 70%), linear-gradient(160deg, #0b1030, #05060d 60%); }
+  .grid { position: absolute; inset: 0; background-image: linear-gradient(rgba(111,214,255,0.06) 1px, transparent 1px), linear-gradient(90deg, rgba(111,214,255,0.06) 1px, transparent 1px); background-size: 40px 40px; mask-image: linear-gradient(90deg, #000 30%, transparent 75%); }
+  .globe { position: absolute; right: -70px; top: -25px; width: 680px; height: 680px; }
+  .copy { position: absolute; left: 64px; top: 104px; width: 700px; }
+  .eyebrow { font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 17px; letter-spacing: 0.22em; color: #3de0d0; text-transform: uppercase; }
+  h1 { font-family: 'Unbounded', sans-serif; font-weight: 900; font-size: 84px; line-height: 1.05; white-space: nowrap; display: inline-block; padding-right: 12px; letter-spacing: -0.04em; margin: 26px 0 0; text-transform: uppercase;
+    background: linear-gradient(180deg, #ffffff 30%, #9fe8ff); -webkit-background-clip: text; color: transparent; filter: drop-shadow(0 0 30px rgba(61,224,208,0.35)); }
+  .sub { font-family: 'Unbounded', sans-serif; font-weight: 600; font-size: 23px; color: #6fd6ff; margin-top: 16px; letter-spacing: 0.01em; }
+  p { font-size: 25px; line-height: 1.38; color: #c5d0e6; margin: 26px 0 0; max-width: 600px; }
+  p b { color: #ffbe50; font-weight: 700; }
+  .seats { display: flex; gap: 10px; margin-top: 34px; align-items: center; }
+  .av { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; font-family: 'Unbounded', sans-serif; font-weight: 800; font-size: 16px; color: #fff;
+    background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 85%, #fff), var(--c) 55%, color-mix(in srgb, var(--c) 50%, #000)); box-shadow: 0 0 0 2px rgba(255,255,255,0.25), 0 0 18px color-mix(in srgb, var(--c) 60%, transparent); }
+  .seats span.t { font-family: 'JetBrains Mono', monospace; font-size: 15px; color: #8a97b4; margin-left: 10px; letter-spacing: 0.06em; }
+  .foot { position: absolute; left: 64px; bottom: 34px; font-family: 'JetBrains Mono', monospace; font-size: 15px; letter-spacing: 0.14em; color: #7d8fa5; text-transform: uppercase; }
+  .chip { position: absolute; padding: 7px 13px; border-radius: 9px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 14px; color: #fff; letter-spacing: 0.04em; box-shadow: 0 6px 18px rgba(0,0,0,0.5); }
+</style></head>
+<body><div class="card">
+  <div class="grid"></div>
+  <div class="globe" id="g"></div>
+  <div class="copy">
+    <div class="eyebrow">Situation room · 7 world leaders · 8 crises</div>
+    <h1>Chokepoint</h1>
+    <div class="sub">The global supply-chain leadership game</div>
+    <p>Lead a nation through supply-chain shocks. Seize the straits, secure the minerals, and decide <b>what you'll trade away to win.</b></p>
+    <div class="seats" id="seats"></div>
+  </div>
+  <div class="foot">Multiplayer · plays in your browser</div>
+</div>
+<script type="module">
+  import { createGlobe } from './viz/globe.js';
+  import { COUNTRIES } from './shared/world/data.js';
+  import { LEADERS } from './shared/leaders/index.js';
+  const seats = COUNTRIES.filter((c) => c.leaderId);
+  const ini = (n) => n.split(/\s+/).filter((w) => /^[A-Z]/.test(w)).map((w) => w[0]).slice(0, 2).join('');
+  document.getElementById('seats').innerHTML = seats.map((c) => `<span class="av" style="--c:${c.color}">${ini(LEADERS.find((l) => l.id === c.leaderId).name)}</span>`).join('') + '<span class="t">Play any seat</span>';
+  const byId = Object.fromEntries(seats.map((c) => [c.id, c]));
+  const routes = [['CN', 'US', 'ok'], ['CN', 'EU', 'disrupted'], ['CN', 'JP', 'ok'], ['IN', 'EU', 'ok'], ['CN', 'IN', 'blocked'], ['JP', 'US', 'ok'], ['CN', 'CA', 'disrupted']];
+  const pts = [[26.5, -10.7], [43.4, 12.6], [56.4, 26.6], [100.5, 3.2], [119.8, 24.3], [97.5, 25.6], [121.9, -2.2]];
+  createGlobe(document.getElementById('g'), {
+    countries: COUNTRIES, start: [72, 14], autoRotate: false, interactive: false, zoom: 1.05,
+    arcs: [...routes.map(([a, b, st], i) => ({ from: byId[a].loc, to: byId[b].loc, w: 0.5 - i * 0.04, status: st })), { from: [26.5, -10.7], to: byId.CN.loc, w: 0.5, status: 'ok' }, { from: [-67.5, -22.5], to: byId.CN.loc, w: 0.3, status: 'ok' }],
+    nodes: pts.map(([lon, lat], i) => ({ lon, lat, h: 0.08 + (i % 3) * 0.06, color: '#ffbe50', hot: i % 2 === 0 })),
+    flags: [
+      { lon: 43.4, lat: 12.6, color: byId.US.color, label: 'U.S.', force: true },
+      { lon: 100.5, lat: 3.2, color: byId.CN.color, label: 'China' },
+      { lon: 26.5, lat: -10.7, color: byId.IN.color, label: 'India' },
+      { lon: 56.4, lat: 26.6, color: byId.EU.color, label: 'EU' },
+    ],
+    target: [119.8, 24.3],
+  });
+  setTimeout(() => (document.body.dataset.ready = '1'), 2500);
+</script>
+</body></html>

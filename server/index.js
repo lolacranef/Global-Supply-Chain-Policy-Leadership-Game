@@ -106,5 +106,5 @@ setInterval(() => {
 }, 30_000).unref();
 
 server.listen(PORT, () => {
-  console.log(`Leadership Forecast Desk running at http://localhost:${PORT}`);
+  console.log(`Chokepoint running at http://localhost:${PORT}`);
 });

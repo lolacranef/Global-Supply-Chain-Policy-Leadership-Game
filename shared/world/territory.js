@@ -223,7 +223,10 @@ export function settleTerritories(w, actions, trust, hitBy, headlines) {
     for (const x of list) {
       for (const [m, v] of Object.entries(scaled(TAKE[x.mode]))) w.adjust(x.c, m, v, `${x.mode === 'seize' ? 'Seizing' : 'Buying into'} ${t.name}`);
     }
-    for (const x of lost) note(x.c, `${short(win.c)} beat you to ${t.name}${win.mode === 'seize' && x.mode === 'deal' ? ' by force' : ''}. You paid the costs for nothing.`, false);
+    for (const x of lost) {
+      note(x.c, `${short(win.c)} beat you to ${t.name}${win.mode === 'seize' && x.mode === 'deal' ? ' by force' : ''}. You paid the costs for nothing.`, false);
+      headlines.push({ country: x.c, kind: 'territory', type: 'territory', text: `${x.mode === 'seize' ? 'Tried to seize' : 'Bid for a deal on'} ${t.name}`, note: `lost to ${short(win.c)}` });
+    }
     const prev = s.territories[id]?.holder;
     s.territories[id] = { holder: win.c, mode: win.mode, since: s.round };
     for (const d of t.stakeholders) {

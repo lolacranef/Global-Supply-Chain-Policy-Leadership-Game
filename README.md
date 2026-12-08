@@ -1,4 +1,6 @@
-# Global Supply Chain Policy & Leadership Game
+# Chokepoint
+
+*The global supply-chain policy & leadership game.* Play it at https://lolacranef.github.io/Global-Supply-Chain-Policy-Leadership-Game/
 
 A multiplayer strategy game about supply-chain disruption and ethical sourcing. Each player (or team) governs a country: the U.S., China, the EU, Canada, Mexico, India or Japan. Every round a crisis hits one of four supply chains: EV batteries, rare-earth magnets, semiconductors or solar panels. Countries set policy at the same time, and the effects ripple across an animated world map.
 
