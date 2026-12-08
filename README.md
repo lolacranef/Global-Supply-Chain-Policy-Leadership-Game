@@ -1,4 +1,4 @@
-# Chokepoint
+# Heads of Supply
 
 *The global supply-chain policy & leadership game.* Play it at https://lolacranef.github.io/Global-Supply-Chain-Policy-Leadership-Game/
 

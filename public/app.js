@@ -424,7 +424,7 @@ function renderHome() {
       globeHost,
       h('div', { class: 'hero-copy' },
         h('div', { class: 'kicker' }, h('i', { class: 'live-dot' }), 'Supply-chain intelligence · multiplayer strategy'),
-        h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Chokepoint')),
+        h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Heads of Supply')),
         h('div', { class: 'spaced' }, 'Intelligence briefing'),
         h('p', { class: 'hero-lead' }, 'Lead a nation. Survive 8 supply-chain crises. Beat 6 rival leaders.'),
         h('div', { class: 'join-card' },
