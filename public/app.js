@@ -12,6 +12,8 @@ import { icon } from './viz/icons.js';
 import { customsOp } from './ops/customs.js';
 import { ownershipOp } from './ops/ownership.js';
 import { avatar, openDossier } from './dossier.js';
+import { getLeader } from './shared/leaders/index.js';
+import { doctrine, shiftOf, radar, holo, faceOff, roundTable, podium, signOrder, confetti } from './leader.js';
 
 const $app = document.getElementById('app');
 const $topRight = document.getElementById('topbar-right');
@@ -238,7 +240,7 @@ function toast(text, isErr = false) {
 const ui = {
   chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'globe', group: 'All',
   introSeen: new Set(), opOpen: false, preview: null, previewKey: null, previews: {}, lastScene: null,
-  flow: { key: null, i: 0, shown: null, autoRivals: false }, showHand: false, welcomeBack: false, pendingRestart: false,
+  flow: { key: null, i: 0, shown: null, autoRivals: false }, cheered: null, showHand: false, welcomeBack: false, pendingRestart: false,
 };
 let homeTimer = null;
 let previewTimer = null;
@@ -419,13 +421,14 @@ function renderHome() {
           h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
           mode === 'p2p' ? h('p', { class: 'small muted' }, 'Peer-to-peer: whoever creates the room hosts it from their browser tab.') : null)),
       h('div', { class: 'presented' }, h('span', {}, 'Briefing prepared for'), prepared)),
+    leadersStrip(),
     statStrip(),
     h('section', { class: 'ed-section' },
-      h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '00'), h('h2', {}, 'How to play')),
+      h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '01'), h('h2', {}, 'How to play')),
       h('div', { class: 'steps' },
         step('01', 'Get the briefing', 'Each round opens with intel on a crisis: a blockade, an export ban, a disaster or a sourcing scandal.', 'intel'),
-        step('02', 'Make the call', 'Pick one of three responses, or build your own from 14 policy cards. Every option shows its projected payoff first.', 'target'),
-        step('03', 'Outplay your rivals', 'Everyone moves at once. Earn medals, climb the Leadership rating, and finish first after eight rounds.', 'trophy'))),
+        step('02', 'Make the call', 'Pick one of three responses, or build your own from 14 policy cards. Every option shows its projected payoff and how it shapes your doctrine. Then sign the order.', 'target'),
+        step('03', 'Face your rival', 'Everyone moves at once. Watch the moves flip over at the table, earn medals, climb the podium, and finish first after eight rounds.', 'trophy'))),
     breaksSection(),
     watchlistSection(),
     h('section', { class: 'panel map-panel' },
@@ -520,6 +523,22 @@ document.addEventListener('pointermove', (e) => {
 });
 
 /** The most concentrated stage in the model: one country's share of a chain stage. */
+/** Home: the seven seats at the table. You take one in the lobby. */
+function leadersStrip() {
+  return h('section', { class: 'ed-section' },
+    h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '00'), h('h2', {}, 'Take a seat at the table')),
+    h('p', { class: 'muted' }, 'Seven governments, one crisis at a time. Take a seat and run its cabinet: the call is yours, and so is the doctrine you build. Seats nobody takes are run by virtual leaders that simulate their options. Open a dossier to size up the competition.'),
+    h('div', { class: 'seat-grid' }, COUNTRIES.map((c, i) => {
+      const L = getLeader(c.leaderId);
+      return h('button', { class: 'seat-card', style: `--cc:${c.color};--i:${i}`, 'data-tilt': '', onclick: () => openDossier(c.id, {}) },
+        holo(c, L?.name, 'lg'),
+        h('b', { class: 'seat-country' }, c.name),
+        h('span', { class: 'seat-leader' }, L?.name ?? ''),
+        h('span', { class: 'seat-role' }, L?.role ?? ''),
+        h('span', { class: 'seat-open' }, icon('intel', 13), ' Dossier'));
+    })));
+}
+
 function topConcentration() {
   let best = { share: 0 };
   for (const ch of CHAINS) {
@@ -600,7 +619,7 @@ function renderLobby() {
   const cards = h('div', { class: 'country-grid' },
     state.countries.map((c) => h('div', { class: `country-card${c.id === mine ? ' mine' : ''}`, style: `--cc:${c.color}`, 'data-tilt': '' },
       h('div', { class: 'cc-top' },
-        avatar(c, c.leader?.name),
+        holo(c, c.leader?.name, 'md', { you: c.id === mine }),
         h('div', { class: 'grow' }, h('div', { class: 'cc-name' }, c.name), h('div', { class: 'cc-leader' }, c.leader ? `${c.leader.name}` : ''), h('div', { class: 'cc-role' }, c.leader?.role ?? '')),
         c.leader?.ready ? h('span', { class: 'badge' }, 'Profile') : h('span', { class: 'badge pending' }, 'Shell')),
       h('div', { class: 'cc-control' }, controlLabel(c)),
@@ -943,8 +962,50 @@ function guided(key, steps, startAt = 0) {
   return [nav, h('div', { class: `flow-body${enter ? ' enter' : ''}` }, st.render()), foot];
 }
 
+/** Every policy a country enacted, from the round reports (optionally only the first n reports). */
+function movesOf(cid, n = Infinity) {
+  return (state.reports ?? []).slice(0, n).flatMap((r) => (r.headlines ?? []).filter((x) => x.country === cid && x.kind === 'policy'));
+}
+const doctrineFor = (cid, n) => doctrine(movesOf(cid, n), state.static.actions);
+
+/** Your doctrine as a card: radar, title, and what it means. */
+function doctrineCard(c, { ghostN = null, title = 'Your doctrine' } = {}) {
+  const d = doctrineFor(c);
+  const ghost = ghostN != null ? doctrineFor(c, ghostN).axes : null;
+  return h('section', { class: 'panel doctrine', style: `--cc:${countryOf(c).color}` },
+    h('div', { class: 'eyebrow' }, icon('person', 14), ` ${title}`),
+    h('div', { class: 'doc-body' },
+      radar(d.axes, { size: 190, color: countryOf(c).color, ghost }),
+      h('div', { class: 'doc-copy' },
+        h('b', { class: 'doc-title' }, d.title),
+        h('p', { class: 'small muted' }, d.text),
+        h('p', { class: 'small' }, 'Every call you make shapes who you are as a leader. Responses show which way they push you.'))));
+}
+
+/** Your leader on deck: portrait, codename, doctrine, scores, rank, agenda and timer. */
+function leaderHud(c, timer) {
+  const me = countryOf(c);
+  const m = state.world.metrics[c];
+  const rows = currentRatings();
+  const rank = rows.findIndex((x) => x.country === c) + 1;
+  const d = doctrineFor(c);
+  return h('div', { class: 'leader-hud', style: `--cc:${me.color}` },
+    holo(me, me.leader?.name, 'lg', { you: true }),
+    h('div', { class: 'lh-id' },
+      h('span', { class: 'eyebrow' }, `Round ${state.round + 1} / ${state.totalRounds} · ${state.event?.category ?? ''}`),
+      h('b', { class: 'lh-name' }, state.you?.name ?? 'Commander'),
+      h('span', { class: 'lh-sub' }, `${me.name} cabinet · `, h('em', {}, d.title))),
+    h('div', { class: 'mb-metrics' }, ['prosperity', 'security', 'transparency', 'ethics'].map((k) =>
+      withTip(h('span', { class: 'mb-m', style: `--mc:${METRIC_COLORS[k]};--v:${m[k]}` }, h('span', { class: 'mb-ring' }, h('b', { class: 'mono' }, m[k].toFixed(0))), h('small', {}, { prosperity: 'Prosperity', security: 'Security', transparency: 'Transparency', ethics: 'Ethics' }[k])),
+        () => [h('strong', {}, METRIC_LABELS[k]), h('div', {}, `${m[k].toFixed(1)} of 100`)]))),
+    h('span', { class: 'mb-rank' }, h('small', {}, 'Rank'), h('b', {}, `#${rank}`), h('small', {}, `of ${rows.length}`)),
+    state.myAgenda ? withTip(h('span', { class: `mb-agenda ${state.myAgenda.met ? 'met' : ''}` }, icon('target', 14), state.myAgenda.met ? 'Mandate on track' : 'Secret mandate'), () => [h('strong', {}, 'Your secret mandate'), h('div', {}, state.myAgenda.text)]) : null,
+    timer);
+}
+
 /** Compact always-visible status: round, crisis, your four scores, rank and timer. */
 function missionBar(c, timer) {
+  if (c) return leaderHud(c, timer);
   const m = c ? state.world.metrics[c] : null;
   const rows = c ? currentRatings() : [];
   const rank = c ? rows.findIndex((x) => x.country === c) + 1 : 0;
@@ -979,7 +1040,8 @@ function renderDecide() {
   }
   const steps = [
     { id: 'brief', label: 'Briefing', done: true,
-      render: () => h('div', { class: 'flow-2' }, intelCard(),
+      render: () => h('div', { class: 'flow-3' }, intelCard(),
+        doctrineCard(c),
         h('div', { class: 'panel stack' },
           disruptionWatch(),
           h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)))),
@@ -995,16 +1057,31 @@ function renderDecide() {
             const max = state.actionsPerRound;
             if (draft.slots.length < max) return toast(`Pick a response first (${draft.slots.length}/${max} policies chosen)`, true);
             send({ type: 'submit', actions: draft.slots });
+            const after = doctrine([...movesOf(c), ...draft.slots], state.static.actions);
+            signOrder({ country: countryOf(c), name: state.you?.name ?? 'Commander', round: state.round, lines: draft.slots.map((a) => `${actionDef(a.type).label}: ${describe(a)}`), doctrineTitle: after.title });
           } }, icon('check', 16), ' Lock it in') },
-    { id: 'rivals', label: 'Rivals', done: locked,
-      render: () => h('div', { class: 'flow-2' }, matrixPanel() ?? h('div'),
-        h('div', { class: 'stack' },
-          h('div', { class: `panel waiting ${locked ? 'ok' : ''}` },
-            locked
-              ? [h('b', {}, 'Your call is locked in.'), h('span', { class: 'small muted' }, ` Waiting for ${state.countries.filter((x) => x.control === 'human' && !x.locked).length} human leader(s). Virtual leaders decide when the round resolves.`)]
-              : [h('b', {}, 'You haven’t locked in yet.'), ' ', h('button', { class: 'linkish', onclick: () => ui.flowGo('decide') }, 'Make the call')]),
-          leaders())),
-      next: locked ? h('span', { class: 'small muted' }, 'Results appear when every leader is in.') : h('button', { class: 'primary', onclick: () => ui.flowGo('decide') }, '← Make the call') },
+    { id: 'rivals', label: 'Face-off', done: locked,
+      render: () => {
+        const rv = countryOf(state.matrix?.rival && state.matrix.rival !== c ? state.matrix.rival : c === 'CN' ? 'US' : 'CN');
+        const pendingOp = state.myDecision?.ops?.find((x) => x.score == null);
+        const waitingOn = state.countries.filter((x) => x.control === 'human' && !x.locked && x.id !== c);
+        const status = !locked
+          ? h('div', { class: 'blocker warn' }, icon('target', 18), h('div', {}, h('b', {}, 'You haven’t locked in yet.'), h('span', {}, ' Pick a response, then lock it in.')), h('button', { class: 'primary', onclick: () => ui.flowGo('decide') }, 'Make the call'))
+          : pendingOp
+            ? h('div', { class: 'blocker op' }, icon(pendingOp.kind === 'customs' ? 'doc' : 'network', 18),
+                h('div', {}, h('b', {}, 'Your operation is waiting.'), h('span', {}, ` The round can’t finish until you run the ${pendingOp.kind === 'customs' ? 'customs document check' : 'ownership trace'}.`)),
+                h('button', { class: 'primary lock-btn', onclick: () => { document.querySelectorAll('.op-overlay').forEach((x) => x.remove()); ui.opOpen = false; maybeRunOp(); } }, 'Run it now'))
+            : waitingOn.length
+              ? h('div', { class: 'blocker' }, h('i', { class: 'dots' }, h('b', {}), h('b', {}), h('b', {})), h('div', {}, h('b', {}, `Waiting for: ${waitingOn.map((x) => x.name).join(', ')}`), h('span', {}, state.deadline ? ' The clock will force the round if they stall.' : ' The host can force the round.')))
+              : h('div', { class: 'blocker ok' }, icon('check', 18), h('div', {}, h('b', {}, 'All leaders are in.'), h('span', {}, ' Resolving the round…')));
+        return h('div', { class: 'stack' },
+          faceOff(countryOf(c), state.you?.name ?? 'You', rv, { a: doctrineFor(c).title, b: rv.control === 'human' ? 'human cabinet' : 'virtual leader · simulating' }),
+          status,
+          h('div', { class: 'flow-2' }, matrixPanel() ?? h('div'), leaders()));
+      },
+      next: state.you?.isHost && locked
+        ? h('button', { class: 'ghost', onclick: () => send({ type: 'resolve' }) }, 'Force the round now (host)')
+        : locked ? h('span', { class: 'small muted' }, 'Results appear when every leader is in.') : h('button', { class: 'primary', onclick: () => ui.flowGo('decide') }, '← Make the call') },
   ];
   // Locking in moves you on to watch your rivals (once per round).
   if (ui.flow.key !== key) ui.flow = { key, i: locked ? 3 : 0, shown: null, autoRivals: locked };
@@ -1156,6 +1233,7 @@ function policyDesk(c) {
         h('b', { class: 'dl-label' }, o.label),
         h('span', { class: 'dl-text' }, o.text),
         h('span', { class: 'dl-acts' }, acts.map((a) => h('span', {}, icon(a.type, 12), ` ${describe(a)}`))),
+        h('span', { class: 'dl-shift' }, h('small', {}, 'Doctrine'), shiftOf(acts, state.static.actions)),
         pv
           ? h('span', { class: 'dl-pv' },
               ['prosperity', 'security', 'transparency', 'ethics'].map((m) => h('span', { class: `dl-m ${pv.deltas[m] > 0.05 ? 'pos' : pv.deltas[m] < -0.05 ? 'neg' : ''}` }, h('i', { class: 'mdot', style: `background:${METRIC_COLORS[m]}` }), fmt(pv.deltas[m]))),
@@ -1316,23 +1394,57 @@ function renderResolve() {
   const steps = [
     { id: 'results', label: 'Your result',
       render: () => h('div', { class: 'stack' },
-        c ? standingHero(c, prevRanks) : null,
+        c ? h('div', { class: 'flow-2 wide-left' }, standingHero(c, prevRanks), doctrineCard(c, { ghostN: Math.max(0, (state.reports?.length ?? 1) - 1), title: 'Your doctrine (this round vs before)' })) : null,
         medalsRow(r),
         c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null) },
-    { id: 'world', label: 'What happened',
-      render: () => h('div', { class: 'flow-2' },
-        h('div', { class: 'panel stack' }, h('h3', {}, 'What every country did'), feed),
-        h('div', { class: 'stack' },
+    { id: 'world', label: 'The table',
+      render: () => {
+        const detail = h('div', { class: 'panel stack seat-detail' });
+        const showSeat = (st) => {
+          document.querySelectorAll('.rt-seat.picked').forEach((x) => x.classList.remove('picked'));
+          document.querySelector(`.rt-seat[data-cid="${st.country.id}"]`)?.classList.add('picked');
+          const ctrl = r.control[st.country.id];
+          fill(detail,
+            h('div', { class: 'row' }, holo(st.country, st.country.leader?.name, 'md', { you: st.mine }),
+              h('div', {}, h('b', {}, st.country.leader?.name ?? st.country.name), h('div', { class: 'small muted' }, `${st.country.name} · ${ctrl === 'human' ? (st.mine ? 'your cabinet' : 'human cabinet') : ctrl === 'idle' ? 'missed the deadline' : 'virtual leader'}`))),
+            st.moves.length ? h('ul', { class: 'seat-moves' }, st.moves.map((m) => h('li', {}, icon(m.type, 15), ` ${m.text}`, m.note ? h('span', { class: 'small muted' }, ` · ${m.note}`) : null))) : h('p', { class: 'small muted' }, 'No new policy this round.'),
+            h('div', { class: 'spread small' }, h('span', { class: 'muted' }, 'Overall score this round'), h('b', { class: `mono ${st.delta >= 0 ? 'pos' : 'neg'}` }, fmt(st.delta))));
+        };
+        const seats = state.countries.map((cc) => ({
+          country: cc, mine: cc.id === c,
+          delta: state.world.metrics[cc.id].score - r.before[cc.id].score,
+          moves: r.headlines.filter((hl) => hl.country === cc.id && hl.kind === 'policy'),
+        }));
+        const tableEl = roundTable(seats, { onPick: showSeat });
+        requestAnimationFrame(() => showSeat(seats.find((x) => x.mine) ?? seats[0]));
+        return h('div', { class: 'flow-2 wide-left' },
+          h('div', { class: 'panel stack' }, h('div', {}, h('div', { class: 'eyebrow' }, icon('person', 14), ' Every leader moved at once'), h('h3', {}, 'Click a seat to see what they did')), tableEl),
+          h('div', { class: 'stack' }, detail,
           ops,
           adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout from the crisis'),
             h('ul', { class: 'fallout' }, adj.map((a) => h('li', { class: a.delta < 0 ? 'down' : 'up' },
-              chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : h('div', { class: 'panel muted small' }, 'No extra fallout this round.'))) },
+              chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : h('div', { class: 'panel muted small' }, 'No extra fallout this round.')));
+      } },
     minds.length ? { id: 'minds', label: 'Rivals’ thinking', render: () => h('div', { class: 'stack' }, ...minds) } : null,
     { id: 'board', label: 'Leaderboard',
-      render: () => h('div', { class: 'flow-2 wide-left' }, supplyPanel(r.statusBefore),
+      render: () => h('div', { class: 'flow-2' },
+        h('div', { class: 'panel stack' }, h('h3', {}, 'The podium'), podium(currentRatings().map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks))),
       next: nextBtn() },
   ].filter(Boolean);
+  const cheerKey = `${state.code}:${state.round}`;
+  if (c && ui.cheered !== cheerKey) {
+    ui.cheered = cheerKey;
+    const rows = currentRatings();
+    const nowRank = rows.findIndex((x) => x.country === c) + 1;
+    const climbed = prevRanks && prevRanks[c] > nowRank;
+    const medal = ['score', 'ethics', 'security', 'transparency'].some((m) => {
+      const ids = state.countries.map((x) => x.id);
+      const d = (cid) => state.world.metrics[cid][m] - r.before[cid][m];
+      return ids.reduce((b, cid) => (d(cid) > d(b) ? cid : b), ids[0]) === c;
+    });
+    if (climbed || medal || nowRank === 1) setTimeout(() => confetti(), 1700);
+  }
   return h('div', { class: 'stack flow' },
     h('div', { class: 'mission-bar resolve-bar' },
       h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('b', {}, e.title)),
@@ -1459,6 +1571,9 @@ function renderFinal() {
             h('div', { class: 'outcome-stats small' },
               h('span', {}, `Avg transparency ${o.stats.transparency}`), h('span', {}, `Avg ethics ${o.stats.ethics}`),
               h('span', {}, `Avg security ${o.stats.security}`), h('span', {}, `Trade barriers ${o.stats.barriers}`)))),
+        h('div', { class: 'flow-2' },
+          h('div', { class: 'panel stack' }, h('h3', {}, 'Final podium'), podium(f.ratings.map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
+          c ? doctrineCard(c, { title: 'The leader you became' }) : h('div')),
         c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name} over the game`), kpiRow(c, start)) : null) },
     { id: 'ratings', label: 'Ratings',
       render: () => h('div', { class: 'flow-2' },
@@ -1476,6 +1591,7 @@ function renderFinal() {
           return h('div', { class: 'strat', style: `--cc:${cc.color}` },
             h('div', { class: 'row' }, avatar(cc, cc.leader?.name, 'xs'), h('b', {}, cc.short), h('span', { class: `badge ${sp.id === 'aggressor' ? 'warn' : sp.id === 'titfortat' ? '' : 'cat'}` }, sp.label)),
             h('div', { class: 'small' }, sp.text),
+            cc.control === 'human' ? h('div', { class: 'small' }, icon('person', 13), ' Doctrine: ', h('b', {}, doctrineFor(cc.id).title)) : null,
             h('div', { class: 'small muted mono' }, `${sp.firstStrikes} first strikes · ${sp.retaliations} retaliations · ${sp.friendly} cooperative moves`),
             ag ? h('div', { class: `small agenda-line ${ag.met ? 'met' : 'missed'}` }, icon(ag.met ? 'check' : 'target', 13), ` Agenda: ${ag.text}`) : null);
         }))),

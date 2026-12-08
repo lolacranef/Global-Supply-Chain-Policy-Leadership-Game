@@ -14,10 +14,20 @@ One person clicks **Create a room** and shares the 4-letter code or the invite l
 
 The game walks you through each round one screen at a time. A mission bar along the top shows the crisis, your four scores, your rank and the timer. A bar at the bottom always holds the next step (and the **Lock it in** button), so there is little scrolling. Each round goes:
 
-- **Briefing → Supply chain → Make the call → Rivals**, then
-- **Your result → What happened → Rivals' thinking → Leaderboard**.
+- **Briefing → Supply chain → Make the call → Face-off**, then
+- **Your result → The table → Rivals' thinking → Leaderboard**.
 
 Every step stays clickable if you want to jump around.
+
+**You are the leader.** Your codename leads your country's cabinet, and the game keeps you at the center:
+
+- **Leader deck:** a holographic portrait, your codename, your current doctrine, score rings, rank and your secret mandate.
+- **Doctrine:** a leadership identity built only from your own moves this game, such as *The Fortress Builder*, *The Supply-Chain Crusader* or *The Coalition Architect*. It is drawn as a five-axis radar (Hawk, Conscience, Sunlight, Fortress, Bloc), and every dilemma response shows which way it would push you. Doctrines are computed for human players only, never for the real leaders the virtual seats represent.
+- **Signing:** locking in signs and stamps an executive order in your name.
+- **Face-off:** a VS screen against your main rival, with the payoff matrix and exactly what the round is still waiting for (your operation, another cabinet, or the host).
+- **The table:** every leader's moves flip over around a round table; click a seat for details.
+- **Podium and confetti:** the top three stand on a podium, and confetti fires when you climb, win a medal or take the lead.
+- **Home page:** shows all seven seats with dossiers.
 
 **Reloading the page** brings you back to your game with a choice: resume where you left off or, for the host, restart from round 1 with the same players and countries. The host can also restart at any time from the top bar, and the room's creator stays host after a reload.
 
