@@ -1422,7 +1422,7 @@ function clueHints(acts) {
     const x = a.chain && sit.chains[a.chain];
     if (a.type === 'stockpile') out.push(`${name(a.chain)} ${x.disrupted ? 'disrupted' : 'flowing'}, ${x.stock ? 'already stockpiled' : 'no stockpile'}`);
     else if (a.type === 'invest') out.push(`${sit.roundsLeft} rounds left, treasury ${Math.round(sit.prosperity)}`);
-    else if (a.type === 'forcedLaborBan') out.push(`${name(a.chain)}: ${x.flagged ? 'flagged source in your supply' : 'no flagged source'}${x.dependency >= 0.55 ? `, ${pc(x.dependency)} from one supplier` : ''}`);
+    else if (a.type === 'forcedLaborBan') out.push(`${name(a.chain)}: ${x.flagged ? `flagged supplier provides ${pc(x.flaggedShare ?? 0)} of those imports` : 'no flagged foreign supplier'}`);
     else if (a.type === 'audit') out.push(`${name(a.chain)} ${pc(x.mapped)} mapped`);
     else if (a.type === 'dueDiligence') out.push(`your chains ${pc(sit.mappedAll)} mapped, treasury ${Math.round(sit.prosperity)}`);
     else if (['tariff', 'exportControl', 'diplomacy', 'liftTariffs'].includes(a.type) && a.target && a.target !== 'ALL') out.push(trust(a.target));

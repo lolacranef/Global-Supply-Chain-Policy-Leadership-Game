@@ -32,7 +32,16 @@ export function situation(w, c, event) {
   const s = w.s;
   const chains = Object.fromEntries(CHAIN_IDS.map((k) => {
     const pic = w.chainPicture(c, k);
-    const flagged = w.allNodes().some((n) => n.chain === k && s.revealed.includes(n.id) && w.availability(c, n).a > 0);
+    // Only foreign suppliers count: a ban never blocks a country's own plants, so a scandal in
+    // your own region is not a supply risk to you, and no one is judged by where they sit.
+    const foreign = w.allNodes().filter((n) => n.chain === k && n.owner !== c);
+    const hits = foreign.filter((n) => s.revealed.includes(n.id) && w.availability(c, n).a > 0);
+    const flagged = hits.length > 0;
+    // How much of your imports at that stage the flagged suppliers provide: the same market for everyone.
+    const flaggedShare = Math.max(0, ...hits.map((n) => {
+      const stage = foreign.filter((x) => x.stage === n.stage).reduce((a, x) => a + w.capacity(x), 0);
+      return stage ? w.capacity(n) / stage : 0;
+    }));
     const mapped = pic.stages.reduce((a, x) => a + x.transparency, 0) / 3;
     return [k, {
       disrupted: pic.bottleneck < 0.85,
@@ -40,6 +49,7 @@ export function situation(w, c, event) {
       flagged,
       mapped,
       dependency: pic.concentration,
+      flaggedShare,
       crisis: crisisChains(event).has(k),
     }];
   }));
@@ -89,12 +99,12 @@ export function policyFit(sit, c, own, others = {}) {
       case 'forcedLaborBan': {
         let d;
         let why;
-        if (ch.flagged && ch.dependency < 0.55) {
+        if (ch.flagged && ch.flaggedShare < 0.55) {
           d = { ethics: 9 };
           why = `The flagged ${chainName(k)} source was in your supply and you had alternatives: the ban removed abuse without shortages.`;
         } else if (ch.flagged) {
           d = { ethics: 4, prosperity: -6 };
-          why = `The flagged source was in your supply, but you depend on it heavily: the ban caused shortages.`;
+          why = `The flagged source supplied ${Math.round(ch.flaggedShare * 100)}% of your ${chainName(k)} imports at that stage: the ban caused shortages.`;
         } else {
           d = { ethics: 1, prosperity: -2 };
           why = `Little of your ${chainName(k)} supply was flagged, so the ban was mostly symbolic.`;

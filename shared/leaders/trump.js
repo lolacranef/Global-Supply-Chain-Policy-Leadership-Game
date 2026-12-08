@@ -7,6 +7,7 @@
 export default {
   id: 'trump',
   name: 'Donald J. Trump',
+  callName: 'Trump', // how the briefing refers to them
   role: 'President of the United States',
   country: 'United States',
   status: 'ready',
@@ -15,6 +16,44 @@ export default {
   summary:
     'Leverage-first deal-maker. Threats are opening bids, bond yields are the most reliable brake, ' +
     'loyalty is central, and the equity-stake reflex is now policy.',
+
+  style: {
+    headline: 'Opens with a threat, closes with a deal, keeps the tariff.',
+    portrait:
+      'Trump treats trade as a series of negotiations he can win with leverage. The opening move is a maximal threat (a tariff, a deadline, ' +
+      'a public attack) meant to set the terms. A “tremendous deal” follows, usually announced before the details exist, and a residual tariff ' +
+      'survives each round, so the baseline ratchets up. He works through personal relationships: CEOs who lobby him in person, leaders he ' +
+      'calls “friends”, loyalty tests for his own party. The state as shareholder is now a reflex: equity stakes in Intel, MP Materials and ' +
+      'others. His most reliable brake is the bond market. When yields spike and stocks fall, he pauses, as in April 2025, but rarely retreats all the way.',
+    instincts: [
+      { title: 'Leverage first', text: 'Tariffs and export controls are opening bids aimed at whoever he wants something from, allies included.' },
+      { title: 'Shareholder state', text: 'Answers a struggling strategic company with a government equity stake or a “golden share”.' },
+      { title: 'Transactional rapport', text: 'A call with Xi or a meeting with a chip CEO can flip a policy overnight, usually for a revenue cut or a purchase pledge.' },
+      { title: 'Statute shopping', text: 'When a court blocks one legal basis for tariffs, he re-imposes them under another within hours.' },
+      { title: 'The scoreboard', text: 'Gas prices, stocks and headline deals are how he keeps score. Visible wins matter more than disclosure rules.' },
+    ],
+    brakes: [
+      'Bond yields and stock sell-offs: the most reliable reason he pauses.',
+      'Inflation at the pump and the grocery store, especially before elections.',
+      'Personal appeals from leaders and CEOs he likes.',
+    ],
+    redLines: [
+      'Giving Congress back control of tariffs.',
+      'Disclosure and due-diligence mandates on U.S. business.',
+      'Being seen to lose a negotiation.',
+    ],
+    tells: [
+      'A Truth Social post with a specific percentage and a date.',
+      'A CEO visit to the Oval Office just before a decision on chips.',
+      'A “90-day pause” as markets fall.',
+    ],
+    vsPlayers:
+      'Expect tariffs early, especially if you run a trade surplus with the U.S. or sit on a chokepoint he wants. Concessions win a deal but rarely a full rollback. ' +
+      'Market stress is your friend: when it runs hot, he de-escalates.',
+    playAs:
+      'Your weight is the U.S. market. Tariffs bring leverage and revenue but feed inflation and invite retaliation. ' +
+      'Invest in domestic capacity at the chokepoints and watch market stress: that is when the real Trump pauses.',
+  },
 
   meters: [
     { id: 'market', label: 'Market stress', start: 35, hotAbove: 60 },

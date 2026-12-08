@@ -183,7 +183,7 @@ test('virtual leaders pick a response card from the visible clues, like a player
   const rng = mulberry32(9);
   const us = chooseAI(w, 'US', e, rng);
   const cn = chooseAI(w, 'CN', e, rng);
-  for (const [r, persona] of [[us, 'profile'], [cn, 'generic']]) {
+  for (const [r, persona] of [[us, 'profile'], [cn, 'profile']]) {
     const d = r.deliberation;
     assert.equal(d.persona, persona);
     assert.equal(d.sims, 0, 'no peeking at the simulation');
@@ -290,4 +290,40 @@ test('territories pay while held, and an objecting ally can cost more than the g
   const us = play('US', 'greenland', 'seize');
   assert.ok(eu.w.s.terrAdj.EU.security > 0);
   assert.ok(us.w.s.terrAdj.US.prosperity < 0, 'allies pushing back outweigh the prosperity gain');
+});
+
+test('no country is penalized for a scandal in its own region', async () => {
+  const { situation, policyFit } = await import('../shared/world/fit.js');
+  const w = new World();
+  const e = getEvent('xinjiang-solar');
+  w.startRound(e);
+  const sit = situation(w, 'CN', e);
+  assert.equal(sit.chains.solar.flagged, false, 'China’s own plants are not a foreign flagged supplier');
+  const [fit] = policyFit(sit, 'CN', [{ type: 'forcedLaborBan', chain: 'solar', op: 0.8 }]);
+  assert.ok(!/shortages/.test(fit.why), fit.why);
+  // Everyone else is judged on the same import-market share.
+  for (const c of COUNTRY_IDS.filter((x) => x !== 'CN')) {
+    const s = situation(w, c, e).chains.solar;
+    if (s.flagged) assert.ok(s.flaggedShare > 0 && s.flaggedShare <= 1, c);
+  }
+});
+
+test('every leader is a full profile wired into the game', () => {
+  for (const c of COUNTRIES) {
+    const l = getLeader(c.leaderId);
+    assert.equal(l.status, 'ready', l.id);
+    assert.ok(l.style?.portrait && l.style.instincts.length >= 4, `${l.id} has an in-depth playing style`);
+    const resp = PROFILE_RESPONSES[l.id];
+    assert.ok(resp?.persona && resp.meters, `${l.id} drives its virtual leader`);
+    const meters = resp.meters(new World());
+    for (const m of l.meters) assert.ok(Number.isFinite(meters[m.id]), `${l.id}.${m.id} is read from the world`);
+    const live = new Set(EVENTS.map((e) => e[l.id]).filter(Boolean));
+    for (const sc of l.scenarios.filter((x) => live.has(x.id))) {
+      assert.equal(resp.scenarios[sc.id]?.length, 4, `${l.id}/${sc.id} maps all four options to policies`);
+      for (const list of resp.scenarios[sc.id]) for (const a of list) normalizeAction(c.id, a.target === c.id ? { ...a, target: 'US' } : a);
+    }
+    const linked = EVENTS.filter((e) => e[l.id]).map((e) => e[l.id]);
+    assert.ok(linked.length >= 6, `${l.id} reacts to at least six crises`);
+    for (const id of linked) assert.ok(l.scenarios.some((s) => s.id === id), `${l.id}: ${id} exists`);
+  }
 });

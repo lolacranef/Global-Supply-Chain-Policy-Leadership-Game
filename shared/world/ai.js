@@ -111,10 +111,195 @@ PROFILE_RESPONSES.trump.persona = {
   // transactional and rapport deals; disclosure mandates sit outside his patterns.
   affinity: { tariff: 1.4, exportControl: 0.8, invest: 1.0, diplomacy: 0.3, forcedLaborBan: 0.3, dueDiligence: -1.2, liftTariffs: -0.6, joinClub: -0.3, territory: 0.6 },
   temperature: 1.1,
+  brake: 'When market stress runs above 60, escalation loses its appeal and de-escalation gains.',
   // Bond yields are the most reliable brake: under market stress, escalation loses appeal.
   adjust(meters, affinity) {
     if (meters.market <= 60) return affinity;
     return { ...affinity, tariff: affinity.tariff - 1.6, exportControl: affinity.exportControl - 1, liftTariffs: 0.8 };
+  },
+};
+
+// ---------------------------------------------------------------------------------
+// The other six leaders. Each profile's meters are read from the live world, each scenario
+// option becomes real policies, and each persona weighs the response cards in that leader's style.
+const T = (type, extra = {}) => ({ type, ...extra });
+const avgTrust = (w, c, list) => list.reduce((a, d) => a + w.s.trust[c][d], 0) / list.length;
+const strain = (w, c, base = 40) => clamp(base + (62 - w.metric(c, 'prosperity')) * 2.5);
+const hitCount = (w, c) => (w.s.hitBy?.[c] ?? []).length;
+const tariffOn = (w, by, on) => w.s.tariffs[by]?.[on] ?? 0;
+const secGap = (w, c, chains) => clamp(100 * (1 - chains.reduce((a, k) => a + w.chainSecurity(c, k), 0) / chains.length));
+
+PROFILE_RESPONSES.xi = {
+  meters: (w) => ({
+    pressure: clamp(100 - avgTrust(w, 'CN', ['US', 'EU', 'JP']) + 12 * hitCount(w, 'CN')),
+    growth: strain(w, 'CN', 45),
+    gap: secGap(w, 'CN', ['chip']),
+    truce: w.s.trust.CN.US,
+  }),
+  scenarios: {
+    'licence-squeeze': [[T('exportControl', { chain: 'magnet', target: 'US' })], [], [T('diplomacy', { target: 'US' })], [T('exportControl', { chain: 'magnet', target: 'ALL' })]],
+    'gallium-ban': [[T('exportControl', { chain: 'chip', target: 'US' })], [], [T('invest', { chain: 'chip', stage: 1 })], [T('diplomacy', { target: 'US' })]],
+    'chip-blockade': [[T('invest', { chain: 'chip', stage: 1 }), T('invest', { chain: 'chip', stage: 2 })], [T('exportControl', { chain: 'chip', target: 'US' })], [T('tariff', { target: 'US' })], [T('diplomacy', { target: 'US' })]],
+    'xinjiang-allegations': [[T('tariff', { target: 'US' })], [T('invest', { chain: 'solar', stage: 2 })], [], [T('audit', { chain: 'solar' })]],
+    'quake-opening': [[], [T('stockpile', { chain: 'chip' })], [T('invest', { chain: 'chip', stage: 1 })], []],
+    'price-shock': [[T('liftTariffs', { target: 'EU' }), T('diplomacy', { target: 'EU' })], [T('invest', { chain: 'battery', stage: 2 })], [], [T('tariff', { target: 'US' })]],
+  },
+  persona: {
+    label: 'Xi Jinping profile',
+    weights: { prosperity: 1.3, security: 1.7, transparency: 0.3, ethics: 0.3 },
+    affinity: { exportControl: 1.4, invest: 1.2, stockpile: 0.6, tariff: 0.5, diplomacy: 0.2, forcedLaborBan: -2, dueDiligence: -1.5, audit: -0.8, joinClub: -1, liftControls: -0.6, territory: 0.4 },
+    temperature: 0.9,
+    brake: 'When growth anxiety runs above 60, export controls lose appeal and truce-making gains.',
+    adjust(m, a) {
+      if (m.growth <= 60) return a;
+      return { ...a, exportControl: a.exportControl - 1, diplomacy: a.diplomacy + 0.8, liftTariffs: 0.6 };
+    },
+  },
+};
+
+PROFILE_RESPONSES['von-der-leyen'] = {
+  meters: (w) => ({
+    competitiveness: strain(w, 'EU', 45),
+    division: clamp(35 + (62 - w.s.trust.EU.US) * 0.8 + 10 * hitCount(w, 'EU')),
+    dependency: secGap(w, 'EU', ['magnet', 'battery', 'solar']),
+    atlantic: clamp(100 - w.s.trust.EU.US + tariffOn(w, 'US', 'EU') * 0.3),
+  }),
+  scenarios: {
+    omnibus: [[T('dueDiligence'), T('audit', { chain: 'solar' })], [T('dueDiligence')], [], [T('audit', { chain: 'magnet' })]],
+    'forced-labour-regulation': [[T('forcedLaborBan', { chain: 'solar' }), T('audit', { chain: 'solar' })], [T('audit', { chain: 'solar' })], [T('dueDiligence')], []],
+    'rare-earth-squeeze': [[T('joinClub'), T('invest', { chain: 'magnet', stage: 1 })], [T('stockpile', { chain: 'magnet' })], [T('diplomacy', { target: 'CN' })], [T('tariff', { target: 'CN' })]],
+    'magnet-rescue': [[T('invest', { chain: 'magnet', stage: 2 })], [T('joinClub'), T('invest', { chain: 'magnet', stage: 1 })], [T('tariff', { target: 'CN' })], []],
+    'us-tariff-reset': [[T('liftTariffs', { target: 'US' }), T('diplomacy', { target: 'US' })], [], [T('diplomacy', { target: 'IN' })], [T('tariff', { target: 'US' })]],
+    'chips-act-two': [[T('invest', { chain: 'chip', stage: 1 })], [T('exportControl', { chain: 'chip', target: 'CN' })], [T('joinClub'), T('diplomacy', { target: 'JP' })], [T('diplomacy', { target: 'US' })]],
+  },
+  persona: {
+    label: 'Ursula von der Leyen profile',
+    weights: { prosperity: 1.2, security: 1.0, transparency: 1.5, ethics: 1.4 },
+    affinity: { dueDiligence: 1.6, forcedLaborBan: 1.3, audit: 0.8, joinClub: 0.8, invest: 0.6, diplomacy: 0.5, stockpile: 0.4, liftTariffs: 0.2, tariff: -0.4, exportControl: -0.8, territory: -1.2 },
+    temperature: 1.0,
+    brake: 'When the competitiveness alarm runs above 60, she delays her own disclosure rules and shifts to industrial investment.',
+    adjust(m, a) {
+      if (m.competitiveness <= 60) return a;
+      return { ...a, dueDiligence: a.dueDiligence - 1.4, audit: a.audit - 0.3, invest: a.invest + 0.6 };
+    },
+  },
+};
+
+PROFILE_RESPONSES.carney = {
+  meters: (w) => ({
+    us: clamp(100 - w.s.trust.CA.US + tariffOn(w, 'US', 'CA') * 0.3 + ((w.s.hitBy?.CA ?? []).includes('US') ? 15 : 0)),
+    recession: strain(w, 'CA', 40),
+    diversify: clamp(40 + tariffOn(w, 'US', 'CA') * 0.6),
+    minerals: secGap(w, 'CA', ['magnet', 'battery']),
+  }),
+  scenarios: {
+    'ottawa-reset': [[T('liftTariffs', { target: 'US' }), T('diplomacy', { target: 'US' })], [], [T('diplomacy', { target: 'EU' }), T('diplomacy', { target: 'JP' })], [T('tariff', { target: 'US' })]],
+    'minerals-superpower': [[T('joinClub'), T('invest', { chain: 'magnet', stage: 1 })], [T('invest', { chain: 'magnet', stage: 0 })], [T('stockpile', { chain: 'magnet' })], [T('tariff', { target: 'CN' })]],
+    'cobalt-sourcing': [[T('joinClub'), T('audit', { chain: 'battery' })], [T('invest', { chain: 'battery', stage: 0 })], [T('forcedLaborBan', { chain: 'battery' })], []],
+    affordability: [[T('liftTariffs', { target: 'US' })], [], [T('invest', { chain: 'battery', stage: 2 })], [T('diplomacy', { target: 'CN' })]],
+    'sovereign-compute': [[T('invest', { chain: 'chip', stage: 2 })], [T('joinClub'), T('diplomacy', { target: 'US' })], [T('exportControl', { chain: 'chip', target: 'CN' })], []],
+    'lithium-crunch': [[T('invest', { chain: 'battery', stage: 1 })], [T('joinClub'), T('stockpile', { chain: 'battery' })], [T('dueDiligence'), T('audit', { chain: 'battery' })], []],
+  },
+  persona: {
+    label: 'Mark Carney profile',
+    weights: { prosperity: 1.5, security: 1.2, transparency: 0.9, ethics: 0.8 },
+    affinity: { joinClub: 1.4, invest: 1.1, diplomacy: 0.8, liftTariffs: 0.4, forcedLaborBan: 0.4, stockpile: 0.3, dueDiligence: 0.2, tariff: 0.1, exportControl: -0.6, territory: -0.5 },
+    temperature: 1.0,
+    brake: 'Under U.S. pressure above 60 he hits back with tariffs (“elbows up”); when recession risk tops 60 he drops them instead.',
+    adjust(m, a) {
+      let out = a;
+      if (m.us > 60) out = { ...out, tariff: out.tariff + 0.6 };
+      if (m.recession > 60) out = { ...out, tariff: out.tariff - 0.8, liftTariffs: out.liftTariffs + 0.8 };
+      return out;
+    },
+  },
+};
+
+PROFILE_RESPONSES.sheinbaum = {
+  meters: (w) => ({
+    usmca: clamp(100 - w.s.trust.MX.US + tariffOn(w, 'US', 'MX') * 0.5),
+    growth: strain(w, 'MX', 40),
+    sovereignty: clamp(40 + 15 * hitCount(w, 'MX') + tariffOn(w, 'US', 'MX') * 0.3),
+    chinaTies: w.s.trust.MX.CN,
+  }),
+  scenarios: {
+    'usmca-window': [[T('diplomacy', { target: 'US' }), T('liftTariffs', { target: 'US' })], [T('tariff', { target: 'CN' })], [], [T('tariff', { target: 'US' })]],
+    'canasta-basica': [[], [T('liftTariffs', { target: 'US' })], [T('invest', { chain: 'battery', stage: 2 })], [T('diplomacy', { target: 'US' })]],
+    'nearshoring-moment': [[T('invest', { chain: 'chip', stage: 2 }), T('invest', { chain: 'battery', stage: 2 })], [T('diplomacy', { target: 'US' })], [T('stockpile', { chain: 'chip' })], []],
+    'litio-para-mexico': [[T('invest', { chain: 'battery', stage: 0 })], [T('joinClub')], [T('dueDiligence')], []],
+    'chip-corridor': [[T('invest', { chain: 'chip', stage: 2 })], [T('diplomacy', { target: 'US' })], [T('joinClub')], []],
+    'solar-imports': [[T('tariff', { target: 'CN' })], [T('invest', { chain: 'solar', stage: 2 })], [T('forcedLaborBan', { chain: 'solar' })], []],
+  },
+  persona: {
+    label: 'Claudia Sheinbaum profile',
+    weights: { prosperity: 1.5, security: 1.1, transparency: 0.8, ethics: 1.0 },
+    affinity: { diplomacy: 1.3, invest: 1.1, liftTariffs: 0.6, joinClub: 0.3, stockpile: 0.2, dueDiligence: 0.2, tariff: -0.3, exportControl: -1.2, territory: -1 },
+    temperature: 1.0,
+    brake: 'As USMCA review pressure tops 60 she leans harder into talks with Washington and tariffs on Asian imports.',
+    adjust(m, a) {
+      if (m.usmca <= 60) return a;
+      return { ...a, diplomacy: a.diplomacy + 0.6, tariff: a.tariff + 0.6, liftTariffs: a.liftTariffs + 0.4 };
+    },
+  },
+};
+
+PROFILE_RESPONSES.modi = {
+  meters: (w) => ({
+    autonomy: clamp(30 + 15 * hitCount(w, 'IN') + tariffOn(w, 'US', 'IN') * 0.6),
+    growth: strain(w, 'IN', 40),
+    china: clamp(100 - w.s.trust.IN.CN),
+    make: secGap(w, 'IN', ['chip', 'magnet']),
+  }),
+  scenarios: {
+    'semicon-mission': [[T('invest', { chain: 'chip', stage: 1 }), T('invest', { chain: 'chip', stage: 2 })], [T('joinClub'), T('diplomacy', { target: 'US' })], [T('diplomacy', { target: 'US' }), T('diplomacy', { target: 'JP' })], []],
+    'magnet-scheme': [[T('invest', { chain: 'magnet', stage: 2 }), T('invest', { chain: 'magnet', stage: 1 })], [T('joinClub')], [T('diplomacy', { target: 'CN' })], [T('stockpile', { chain: 'magnet' })]],
+    'gallium-gap': [[T('invest', { chain: 'chip', stage: 0 })], [T('joinClub'), T('stockpile', { chain: 'chip' })], [T('diplomacy', { target: 'CN' })], [T('tariff', { target: 'CN' })]],
+    'red-sea-navy': [[T('stockpile', { chain: 'battery' })], [T('invest', { chain: 'battery', stage: 2 })], [], [T('diplomacy', { target: 'US' })]],
+    'oil-and-prices': [[], [T('liftTariffs', { target: 'US' }), T('diplomacy', { target: 'US' })], [T('tariff', { target: 'CN' })], [T('stockpile', { chain: 'battery' })]],
+    'solar-almm': [[T('tariff', { target: 'CN' }), T('invest', { chain: 'solar', stage: 0 })], [T('invest', { chain: 'solar', stage: 1 })], [], [T('forcedLaborBan', { chain: 'solar' })]],
+  },
+  persona: {
+    label: 'Narendra Modi profile',
+    weights: { prosperity: 1.5, security: 1.4, transparency: 0.5, ethics: 0.6 },
+    affinity: { invest: 1.6, diplomacy: 0.7, joinClub: 0.5, tariff: 0.3, stockpile: 0.3, exportControl: -0.2, audit: -0.3, liftTariffs: -0.4, forcedLaborBan: -0.6, dueDiligence: -0.9, territory: 0.2 },
+    temperature: 1.0,
+    brake: 'Under pressure on India’s autonomy (above 60) he talks more and builds more rather than retaliating; high China tension (above 70) makes duties on China more likely.',
+    adjust(m, a) {
+      let out = a;
+      if (m.autonomy > 60) out = { ...out, diplomacy: out.diplomacy + 0.6, tariff: out.tariff - 0.5, invest: out.invest + 0.4 };
+      if (m.china > 70) out = { ...out, tariff: out.tariff + 0.4 };
+      return out;
+    },
+  },
+};
+
+PROFILE_RESPONSES.takaichi = {
+  meters: (w) => ({
+    china: clamp(100 - w.s.trust.JP.CN + ((w.s.hitBy?.JP ?? []).includes('CN') ? 12 : 0)),
+    alliance: clamp(100 - w.s.trust.JP.US),
+    fiscal: strain(w, 'JP', 40),
+    gap: secGap(w, 'JP', ['magnet', 'chip']),
+  }),
+  scenarios: {
+    'never-again-2010': [[T('stockpile', { chain: 'magnet' }), T('invest', { chain: 'magnet', stage: 1 })], [T('joinClub')], [T('invest', { chain: 'magnet', stage: 0 })], [T('diplomacy', { target: 'CN' })]],
+    'chip-lifeline': [[T('invest', { chain: 'chip', stage: 1 })], [T('stockpile', { chain: 'chip' }), T('joinClub')], [T('exportControl', { chain: 'chip', target: 'CN' })], []],
+    'gallium-response': [[T('stockpile', { chain: 'chip' })], [T('invest', { chain: 'chip', stage: 0 }), T('joinClub')], [], [T('exportControl', { chain: 'chip', target: 'CN' })]],
+    'semiconductor-revival': [[T('invest', { chain: 'chip', stage: 1 }), T('invest', { chain: 'chip', stage: 2 })], [T('exportControl', { chain: 'chip', target: 'CN' }), T('diplomacy', { target: 'US' })], [T('joinClub')], []],
+    'us-deal-test': [[T('diplomacy', { target: 'US' })], [], [T('diplomacy', { target: 'EU' })], [T('liftTariffs', { target: 'US' })]],
+    'sea-lanes': [[T('stockpile', { chain: 'battery' }), T('stockpile', { chain: 'chip' })], [T('diplomacy', { target: 'IN' })], [T('invest', { chain: 'battery', stage: 2 })], []],
+  },
+  persona: {
+    label: 'Sanae Takaichi profile',
+    weights: { prosperity: 1.2, security: 1.8, transparency: 0.6, ethics: 0.6 },
+    affinity: { invest: 1.4, stockpile: 1.3, joinClub: 1.3, exportControl: 0.6, audit: 0.4, diplomacy: 0.2, forcedLaborBan: 0.1, tariff: -0.2, liftTariffs: -0.2, dueDiligence: -0.2, territory: 0.3 },
+    temperature: 0.95,
+    brake: 'When yen and bond stress tops 60, big subsidies lose appeal and diplomacy gains; under heavy China pressure (above 70) she aligns controls with Washington.',
+    adjust(m, a) {
+      let out = a;
+      if (m.fiscal > 60) out = { ...out, invest: out.invest - 0.8, stockpile: out.stockpile - 0.3, diplomacy: out.diplomacy + 0.5 };
+      if (m.china > 70) out = { ...out, exportControl: out.exportControl + 0.5, diplomacy: out.diplomacy - 0.5 };
+      return out;
+    },
   },
 };
 

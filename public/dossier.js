@@ -108,19 +108,37 @@ export function dossier(cid, ctx = {}) {
         persona ? h('div', { class: 'leanings' },
           h('div', {}, h('b', {}, 'Favors '), Object.entries(persona.affinity).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => h('span', { class: 'chip good' }, ACTION_LABEL[k] ?? k))),
           h('div', {}, h('b', {}, 'Resists '), Object.entries(persona.affinity).filter(([, v]) => v < 0).map(([k]) => h('span', { class: 'chip bad' }, ACTION_LABEL[k] ?? k)))) : null,
-        persona?.adjust ? h('p', { class: 'small muted' }, 'Brake: when market stress runs above 60, escalation loses its appeal and de-escalation gains.') : null,
+        persona?.brake ? h('p', { class: 'small muted' }, `Brake: ${persona.brake}`) : null,
         ctx.pressures?.[cid] ? h('h4', {}, 'Live pressures') : null,
         ctx.pressures?.[cid] ? h('div', { class: 'dbars' }, ctx.pressures[cid].map((p) => bar(p.label, p.value, 100, p.hot ? 'hot' : 'gauge'))) : null,
       ]
     : [
         h('div', { class: 'pending-box' }, icon('person', 18),
           h('div', {}, h('b', {}, 'Leader profile pending'),
-            h('p', { class: 'small' }, `${leader?.name ?? 'This leader'}’s decision-making profile hasn’t been written yet, so the game doesn’t simulate their personal style. When computer-run, ${country.short} uses a generic national-interest strategy: equal weight on all four scores, Monte Carlo planning, and the light country tendencies below.`))),
+            h('p', { class: 'small' }, `${leader?.name ?? 'This leader'}’s decision-making profile hasn’t been written yet, so the game doesn’t simulate their personal style. When computer-run, ${country.short} uses a generic national-interest strategy: equal weight on all four scores and the light country tendencies below.`))),
         h('h4', {}, 'Country tendencies'),
         h('div', { class: 'leanings' },
           h('div', {}, h('b', {}, 'Leans toward '), Object.entries(AI_BIAS[cid] ?? {}).filter(([, v]) => v > 0).map(([k]) => h('span', { class: 'chip good' }, ACTION_LABEL[k] ?? k))),
           h('div', {}, h('b', {}, 'Leans away from '), Object.entries(AI_BIAS[cid] ?? {}).filter(([, v]) => v < 0).map(([k]) => h('span', { class: 'chip bad' }, ACTION_LABEL[k] ?? k)))),
       ];
+
+  const st = ready ? leader.style : null;
+  const short = leader?.callName ?? leader?.name ?? country.short;
+  const styleSection = st
+    ? h('section', { class: 'd-style' },
+        h('h3', {}, `How ${short} plays`),
+        h('p', { class: 'd-headline' }, st.headline),
+        h('p', { class: 'd-portrait' }, st.portrait),
+        h('div', { class: 'd-instincts' }, st.instincts.map((x, i) => h('div', { class: 'd-instinct' }, h('span', { class: 'd-num mono' }, String(i + 1).padStart(2, '0')), h('b', {}, x.title), h('p', { class: 'small' }, x.text)))),
+        h('div', { class: 'd-cols' },
+          h('div', {}, h('h4', {}, 'What makes them back off'), list(st.brakes, '')),
+          h('div', {}, h('h4', {}, 'Red lines'), list(st.redLines, '')),
+          h('div', {}, h('h4', {}, 'Tells: signs of the next move'), list(st.tells, ''))),
+        h('div', { class: 'd-cols two' },
+          h('div', { class: 'd-advice' }, h('h4', {}, 'Across the table from them'), h('p', { class: 'small' }, st.vsPlayers)),
+          h('div', { class: 'd-advice' }, h('h4', {}, 'If you take this seat'), h('p', { class: 'small' }, st.playAs))),
+        h('p', { class: 'muted small' }, 'When no one claims this seat, the virtual leader plays in this style: on the crises its profile covers it draws a move from the decision patterns above; otherwise it picks one of the same cards you see, weighted by these priorities.'))
+    : null;
 
   return h('article', { class: 'dossier', style: `--cc:${country.color}` },
     h('header', { class: 'd-head' },
@@ -143,7 +161,8 @@ export function dossier(cid, ctx = {}) {
         h('h4', {}, 'Strategic levers'), list(f.levers.map((t) => `${t} (you dominate a stage others depend on)`), 'No export-control leverage: your escalation tool is tariffs.'),
         h('h4', {}, 'Relations'),
         h('p', { class: 'small' }, `Closest partner: ${getCountry(f.ally[0]).name} (trust ${f.ally[1]}). Most strained: ${getCountry(f.rival[0]).name} (trust ${f.rival[1]}).`)),
-      h('section', {}, h('h3', {}, 'Leader persona'), personaSection)));
+      h('section', {}, h('h3', {}, 'Leader persona'), personaSection)),
+    styleSection);
 }
 
 /** Show a dossier in a modal. */

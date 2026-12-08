@@ -46,7 +46,7 @@ export const EVENTS = [
       'If China is computer-run, it decides whether to turn licensing into export controls.',
     ],
     start(w) {
-      for (const node of w.nodesWhere((n) => n.chain === 'magnet' && n.owner === 'CN')) w.disrupt(node.id, 0.8, 1);
+      for (const node of w.nodesWhere((n) => n.chain === 'magnet' && n.owner === 'CN')) w.disrupt(node.id, 0.8, 1, true); // exports only: licensing doesn't starve China's own plants
     },
     trump: 'rare-earths-cut-off',
     hints: { stockpile: { magnet: 2 }, invest: { magnet: 2 }, joinClub: 1.5, exportControl: { magnet: 3, onlyCN: true } },
@@ -405,6 +405,23 @@ export const DILEMMAS = {
     D('Ride it out', 'Buffer', 'Stockpile chips and lean on club partners.', [{ type: 'stockpile', chain: 'chip' }, { type: 'joinClub' }]),
   ] },
 };
+// Each leader's profile scenarios, linked to the crises they fit (the field is the leader id).
+const PROFILE_LINKS = {
+  xi: { 'rare-earth-licensing': 'licence-squeeze', 'gallium-controls': 'gallium-ban', 'ai-chip-race': 'chip-blockade', 'xinjiang-solar': 'xinjiang-allegations', 'taiwan-quake': 'quake-opening', 'inflation-spike': 'price-shock' },
+  'von-der-leyen': { 'disclosure-push': 'omnibus', 'xinjiang-solar': 'forced-labour-regulation', 'rare-earth-licensing': 'rare-earth-squeeze', 'magnet-maker-trouble': 'magnet-rescue', 'tariffs-struck-down': 'us-tariff-reset', 'ai-chip-race': 'chips-act-two' },
+  carney: { 'tariffs-struck-down': 'ottawa-reset', 'rare-earth-licensing': 'minerals-superpower', 'cobalt-expose': 'cobalt-sourcing', 'inflation-spike': 'affordability', 'ai-chip-race': 'sovereign-compute', 'atacama-water': 'lithium-crunch' },
+  sheinbaum: { 'tariffs-struck-down': 'usmca-window', 'inflation-spike': 'canasta-basica', 'shipping-chokepoints': 'nearshoring-moment', 'atacama-water': 'litio-para-mexico', 'ai-chip-race': 'chip-corridor', 'xinjiang-solar': 'solar-imports' },
+  modi: { 'ai-chip-race': 'semicon-mission', 'rare-earth-licensing': 'magnet-scheme', 'gallium-controls': 'gallium-gap', 'shipping-chokepoints': 'red-sea-navy', 'inflation-spike': 'oil-and-prices', 'xinjiang-solar': 'solar-almm' },
+  takaichi: { 'rare-earth-licensing': 'never-again-2010', 'taiwan-quake': 'chip-lifeline', 'gallium-controls': 'gallium-response', 'ai-chip-race': 'semiconductor-revival', 'tariffs-struck-down': 'us-deal-test', 'shipping-chokepoints': 'sea-lanes' },
+};
+for (const [leader, map] of Object.entries(PROFILE_LINKS)) {
+  for (const [ev, scenario] of Object.entries(map)) {
+    const e = EVENTS.find((x) => x.id === ev);
+    if (!e) throw new Error(`events: profile link to unknown event ${ev}`);
+    e[leader] = scenario;
+  }
+}
+
 for (const e of EVENTS) {
   e.dilemma = DILEMMAS[e.id];
   if (!e.dilemma) throw new Error(`events: missing dilemma for ${e.id}`);

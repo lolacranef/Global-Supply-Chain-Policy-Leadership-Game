@@ -76,7 +76,7 @@ At the end of the game, each leader's moves are classified as a repeated-game st
 
 ### Virtual leaders
 
-Countries nobody picks are run by **virtual leaders** that plan by Monte Carlo simulation. Each shortlists six plans and plays each one forward two rounds across six simulated futures, including rivals' likely moves, tit-for-tat retaliation and enforcement luck. It scores the futures with its persona and picks with odds that rise with the payoff. The results screen shows each leader's deliberation. The U.S. uses the persona from its leader profile. Shell leaders use a clearly labeled generic national-interest persona. Click **Briefing** on any country for a dossier covering its strengths, dependencies, labor-rights exposure, levers, relations, and the leader's persona or profile status.
+Countries nobody picks are run by **virtual leaders** that plan by Monte Carlo simulation. Each shortlists six plans and plays each one forward two rounds across six simulated futures, including rivals' likely moves, tit-for-tat retaliation and enforcement luck. It scores the futures with its persona and picks with odds that rise with the payoff. The results screen shows each leader's deliberation. Each uses the persona from its leader profile. Click **Briefing** on any country for a dossier covering its strengths, dependencies, labor-rights exposure, levers, relations, and the leader's persona or profile status.
 
 ### Scoring
 
@@ -108,17 +108,19 @@ The key mechanic: **a forced-labor ban only blocks suppliers you can see.** You 
 
 ## Leaders
 
-| Country | Leader | Profile |
-| --- | --- | --- |
-| United States | Donald J. Trump | **Ready**: the virtual leader plans with a persona from the profile, and linked crises draw its move from the profile odds |
-| China | Xi Jinping | Shell |
-| European Union | Ursula von der Leyen | Shell |
-| Canada | Mark Carney | Shell |
-| Mexico | Claudia Sheinbaum | Shell |
-| India | Narendra Modi | Shell |
-| Japan | Sanae Takaichi | Shell |
+Every seat has a full leader profile in [shared/leaders/](shared/leaders/). Each one has the leader's playing style (a portrait, five instincts, what makes them back off, red lines, tells, and advice for playing against them or in their seat), pressure gauges read from the live game, and four-option scenarios tied to six or more crises. When nobody claims a seat, its virtual leader plays in that style. On a linked crisis it draws its move from the profile's odds at the current pressures. Otherwise it picks one of the same cards you see, weighted by the leader's priorities, and it can misjudge just as a player can. Open **Briefing** on any country to read the profile.
 
-Countries with a shell profile use a generic, clearly labeled strategy. Avatars are monograms, not likenesses. To fill in a shell and wire it into the game, follow [shared/leaders/TEMPLATE.md](shared/leaders/TEMPLATE.md). The original forecasting design for the Trump profile is in [docs/Leadership_Forecast_Desk_Simulation.md](docs/Leadership_Forecast_Desk_Simulation.md).
+| Country | Leader | Signature style |
+| --- | --- | --- |
+| United States | Donald J. Trump | Leverage first; bond yields are the brake |
+| China | Xi Jinping | Calibrated chokepoint leverage; pauses controls but never repeals them |
+| European Union | Ursula von der Leyen | Regulate first; de-risk rather than decouple; competitiveness brake |
+| Canada | Mark Carney | Calibrated retaliation, then back to talks; minerals as allied leverage |
+| Mexico | Claudia Sheinbaum | Cool head, never retaliates first; nearshoring hub |
+| India | Narendra Modi | Strategic autonomy; Make in India; patience over retaliation |
+| Japan | Sanae Takaichi | Economic-security hawk: stockpile, subsidize, align with the U.S. |
+
+Profiles are built from the public record through 2025. Their scenarios and odds are illustrative analytic judgments, not predictions. Avatars are monograms, not likenesses. Schema notes are in [shared/leaders/TEMPLATE.md](shared/leaders/TEMPLATE.md). The original forecasting design for the Trump profile is in [docs/Leadership_Forecast_Desk_Simulation.md](docs/Leadership_Forecast_Desk_Simulation.md).
 
 ## Multiplayer on GitHub Pages (peer-to-peer)
 
