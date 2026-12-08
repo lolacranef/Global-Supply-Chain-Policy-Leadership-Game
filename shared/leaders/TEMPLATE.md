@@ -75,4 +75,30 @@ The game itself is a supply-chain policy game, not a forecasting quiz. A filled-
 2. **Turn each option into policy actions.** In the same entry, `scenarios['<scenario-id>']` is an array of four action lists, one per option A to D. For example: `[{ type: 'tariff', target: 'US' }]`, or `[]` for "no policy change". The action types are listed in [actions.js](../world/actions.js), and at most two actions are used.
 3. **Link events to your scenarios.** In [events.js](../world/events.js), add a field named after the leader id to any event the scenario fits, for example `xi: 'rare-earths-licensing'`.
 
-When a linked event comes up, the leader's move is drawn from your profile odds using the live meters. The move is shown to every player on the results screen, with the odds. Unlinked events fall back to the generic strategy.
+When a linked event comes up, the leader's move is drawn from your profile odds using the live meters. The move is shown to every player on the results screen, with the odds.
+
+## Giving the virtual leader a persona
+
+On every other round, a computer-run country is a **virtual leader** that plans by Monte Carlo simulation. It shortlists six plans, plays each one forward two rounds in six simulated futures (rivals' likely moves, tit-for-tat retaliation, enforcement luck), and scores each future with its persona. It then picks a plan by softmax, so better plans are more likely but not certain. Shell leaders use a generic national-interest persona: equal weights plus the light tendencies in `AI_BIAS` ([data.js](../world/data.js)).
+
+To give your leader a persona, add `PROFILE_RESPONSES.<id>.persona` in [ai.js](../world/ai.js). The `trump` entry is the reference.
+
+```js
+PROFILE_RESPONSES.xi.persona = {
+  label: 'Xi Jinping profile',
+  weights: { prosperity: 1.2, security: 1.6, transparency: 0.4, ethics: 0.4 },
+  affinity: { exportControl: 1.2, invest: 1.0, liftTariffs: -0.5 },
+  temperature: 1.0,
+  adjust(meters, affinity) { return affinity; },  // optional
+};
+```
+
+| Field | Meaning |
+| --- | --- |
+| `label` | Shown in the leader briefing and on the Monte Carlo cards. |
+| `weights` | How much each score change counts in a future's payoff. 1 is neutral. |
+| `affinity` | A bonus or penalty, in score units, for each action type the leader favors or resists. Every action type in [actions.js](../world/actions.js) can be listed. |
+| `temperature` | How decisively the leader takes the best-simulated plan. Lower is more decisive; 1 is the default. |
+| `adjust(meters, affinity)` | Optional. Returns a changed affinity from the live meters, for example a brake that makes escalation less appealing under market stress. |
+
+Base the weights and affinities on your profile's behavior mix. Run `npm test`, then `npm run sim:world -- --games 30` to check that the leader's country isn't systematically winning or losing.

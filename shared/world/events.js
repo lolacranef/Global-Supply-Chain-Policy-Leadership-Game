@@ -14,6 +14,8 @@ export const EVENTS = [
     category: 'Ethics',
     icon: '⛏️',
     art: 'mine',
+    focus: [26.5, -10.7], // map focus [lon, lat] for the intelligence briefing
+    place: 'Katanga, DR Congo',
     text: 'An investigation documents children digging cobalt in artisanal mines in Katanga, DR Congo. The cobalt feeds refiners that supply most of the world’s battery cells.',
     bullets: [
       'Katanga cobalt mines are now publicly flagged as high risk.',
@@ -35,6 +37,8 @@ export const EVENTS = [
     category: 'Supply chain',
     icon: '🧲',
     art: 'magnet',
+    focus: [116.4, 39.9], // map focus [lon, lat] for the intelligence briefing
+    place: 'Beijing, China',
     text: 'China’s commerce ministry adds licensing requirements for heavy rare-earth exports, citing the West’s “excess capacity” tariffs. Magnet shipments to defense suppliers slow.',
     bullets: [
       'Chinese magnet-chain exports run at 80% this round while licences are processed.',
@@ -52,6 +56,8 @@ export const EVENTS = [
     category: 'Trade',
     icon: '⚖️',
     art: 'court',
+    focus: [-77.0, 38.9], // map focus [lon, lat] for the intelligence briefing
+    place: 'Washington, D.C.',
     text: 'A federal appeals panel rules the U.S. tariff program unlawful. Collection must stop. Washington has to decide whether to rebuild its tariffs under other statutes.',
     bullets: ['All U.S. tariffs are reset to zero at the start of this round.'],
     start(w) {
@@ -66,6 +72,8 @@ export const EVENTS = [
     category: 'Logistics',
     icon: '🚢',
     art: 'ship',
+    focus: [43.3, 12.6], // map focus [lon, lat] for the intelligence briefing
+    place: 'Bab-el-Mandeb Strait',
     text: 'Attacks on tankers and container ships force carriers around the Cape of Good Hope. Freight rates triple and Asian shipments arrive weeks late.',
     bullets: ['Imports from Asian facilities arrive at 75% this round and next (your own facilities are unaffected).'],
     start(w) {
@@ -80,6 +88,8 @@ export const EVENTS = [
     category: 'Ethics',
     icon: '☀️',
     art: 'solar',
+    focus: [87.6, 43.8], // map focus [lon, lat] for the intelligence briefing
+    place: 'Xinjiang, China',
     text: 'New research traces polysilicon from Xinjiang plants into modules sold worldwide, including panels assembled in Southeast Asia. Investors and customs agencies take notice.',
     bullets: [
       'The Xinjiang polysilicon plants are now publicly flagged.',
@@ -101,6 +111,8 @@ export const EVENTS = [
     category: 'Technology',
     icon: '💾',
     art: 'chip',
+    focus: [121.0, 24.8], // map focus [lon, lat] for the intelligence briefing
+    place: 'Hsinchu, Taiwan',
     text: 'Demand for AI accelerators explodes. Chipmakers lobby to sell to every market while security officials push for tighter controls.',
     bullets: ['At the end of the round, countries with chip-supply security below 60% lose Prosperity −3.'],
     resolve(w) {
@@ -117,6 +129,8 @@ export const EVENTS = [
     category: 'Economy',
     icon: '📈',
     art: 'chart',
+    focus: [-0.1, 51.5], // map focus [lon, lat] for the intelligence briefing
+    place: 'Global markets',
     text: 'Consumer prices jump as shipping, energy and component costs pass through. Voters blame trade barriers.',
     bullets: ['At the end of the round, each country loses Prosperity in proportion to the tariffs it charges on imports.'],
     resolve(w) {
@@ -134,6 +148,8 @@ export const EVENTS = [
     category: 'Supply chain',
     icon: '🏭',
     art: 'factory',
+    focus: [11.6, 48.1], // map focus [lon, lat] for the intelligence briefing
+    place: 'Western Europe',
     text: 'Unable to compete on price, magnet plants outside China warn they may shut. Foreign buyers circle.',
     bullets: [
       'Magnet plants outside China run at half capacity for two rounds.',
@@ -158,6 +174,8 @@ export const EVENTS = [
     category: 'Transparency',
     icon: '📊',
     art: 'doc',
+    focus: [4.35, 50.85], // map focus [lon, lat] for the intelligence briefing
+    place: 'Brussels, Belgium',
     text: 'Brussels fines a large U.S. platform and finalizes its due-diligence rules. Global investors start pricing in opaque supply chains.',
     bullets: [
       'At the end of the round, countries with Transparency below 50 lose Prosperity −4.',
@@ -179,6 +197,8 @@ export const EVENTS = [
     category: 'Logistics',
     icon: '🌀',
     art: 'storm',
+    focus: [103.5, 8.0], // map focus [lon, lat] for the intelligence briefing
+    place: 'Malaysia and Vietnam',
     text: 'A super typhoon floods industrial parks in Malaysia and Vietnam, home to chip packaging and solar plants.',
     bullets: ['Malaysian and Vietnamese facilities run at 40% for two rounds.'],
     start(w) {

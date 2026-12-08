@@ -3,14 +3,14 @@
 
 /** Playable countries / blocs. Colors follow a fixed categorical order (validated palette). */
 export const COUNTRIES = [
-  { id: 'US', name: 'United States', short: 'U.S.', leaderId: 'trump', color: '#257de0', loc: [-98, 39], iso: ['840'] },
-  { id: 'CN', name: 'China', short: 'China', leaderId: 'xi', color: '#f47230', loc: [104, 35], iso: ['156'] },
-  { id: 'EU', name: 'European Union', short: 'EU', leaderId: 'von-der-leyen', color: '#00b894', loc: [10, 50],
+  { id: 'US', name: 'United States', short: 'U.S.', leaderId: 'trump', color: '#338ced', loc: [-98, 39], iso: ['840'] },
+  { id: 'CN', name: 'China', short: 'China', leaderId: 'xi', color: '#e76624', loc: [104, 35], iso: ['156'] },
+  { id: 'EU', name: 'European Union', short: 'EU', leaderId: 'von-der-leyen', color: '#00a888', loc: [10, 50],
     iso: ['040', '056', '100', '191', '196', '203', '208', '233', '246', '250', '276', '300', '348', '372', '380', '428', '440', '442', '470', '528', '616', '620', '642', '703', '705', '724', '752'] },
-  { id: 'CA', name: 'Canada', short: 'Canada', leaderId: 'carney', color: '#f2a600', loc: [-106, 57], iso: ['124'] },
-  { id: 'MX', name: 'Mexico', short: 'Mexico', leaderId: 'sheinbaum', color: '#ee7fac', loc: [-102, 23.5], iso: ['484'] },
-  { id: 'IN', name: 'India', short: 'India', leaderId: 'modi', color: '#008a17', loc: [79, 22], iso: ['356'] },
-  { id: 'JP', name: 'Japan', short: 'Japan', leaderId: 'takaichi', color: '#6a4ce2', loc: [138, 36.5], iso: ['392'] },
+  { id: 'CA', name: 'Canada', short: 'Canada', leaderId: 'carney', color: '#d28e05', loc: [-106, 57], iso: ['124'] },
+  { id: 'MX', name: 'Mexico', short: 'Mexico', leaderId: 'sheinbaum', color: '#e24d8b', loc: [-102, 23.5], iso: ['484'] },
+  { id: 'IN', name: 'India', short: 'India', leaderId: 'modi', color: '#0aac23', loc: [79, 22], iso: ['356'] },
+  { id: 'JP', name: 'Japan', short: 'Japan', leaderId: 'takaichi', color: '#9887ef', loc: [138, 36.5], iso: ['392'] },
 ];
 
 /** Supplier economies that aren't played; they host facilities. */

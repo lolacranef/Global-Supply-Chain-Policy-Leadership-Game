@@ -63,3 +63,9 @@ export function countUp(el, from, to, digits = 1, ms = 900) {
   };
   requestAnimationFrame(step);
 }
+
+/** Replace an element's children, skipping null/false the way h() does. */
+export function fill(el, ...children) {
+  el.replaceChildren();
+  return build(el, null, children, false);
+}

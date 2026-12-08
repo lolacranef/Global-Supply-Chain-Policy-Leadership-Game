@@ -9,9 +9,14 @@ import { isPlayable } from './engine.js';
 import { getLeader } from './leaders/index.js';
 import { World } from './world/sim.js';
 import { EVENTS, getEvent } from './world/events.js';
-import { chooseAI } from './world/ai.js';
-import { normalizeActions, ACTIONS, ACTIONS_PER_ROUND } from './world/actions.js';
-import { COUNTRIES, COUNTRY_IDS, CHAINS, REGIONS, TIER_LABEL, RISK_HIGH } from './world/data.js';
+import { chooseAI, candidatePool, PROFILE_RESPONSES } from './world/ai.js';
+import { normalizeActions, normalizeAction, ACTIONS, ACTIONS_PER_ROUND } from './world/actions.js';
+import { COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, REGIONS, TIER_LABEL, RISK_HIGH } from './world/data.js';
+import { METRICS } from './world/sim.js';
+import { opKind, AI_OP, MISSED_OP, DEFAULT_OP } from './world/ops.js';
+import { drawAgendas, getAgenda, evaluateAgendas } from './world/agendas.js';
+import { leadershipRatings, worldOutcome, WEIGHTS, AGENDA_BONUS } from './world/scoring.js';
+import { payoffMatrix, strategyProfiles } from './world/strategy.js';
 
 export const MAX_PLAYERS = 40;
 export const TIMER_CHOICES = [0, 60, 90, 120, 180, 300]; // 0 = no timer, host resolves
@@ -82,10 +87,12 @@ export class Room {
     this.world = new World();
     this.order = [];
     this.roundIndex = -1;
-    this.decisions = {}; // country -> { actions, lockedBy }
+    this.decisions = {}; // country -> { actions, lockedBy, ops: [{ i, kind, chain, score }] }
     this.deadline = null;
     this.report = null;
     this.reports = [];
+    this.agendas = null; // country -> secret agenda id
+    this.matrices = {}; // `${round}:${country}` -> payoff matrix (cached; not saved)
   }
 
   touch() {
@@ -200,6 +207,7 @@ export class Room {
     this.resetGame();
     const ids = EVENTS.map((e) => e.id);
     this.order = (this.settings.order === 'shuffle' ? shuffle(ids, this.rng) : ids).slice(0, this.settings.rounds);
+    this.agendas = drawAgendas(this.rng);
     this.beginRound(0);
   }
 
@@ -237,9 +245,70 @@ export class Room {
     } catch (err) {
       throw new GameError(err.message);
     }
-    this.decisions[p.country] = { actions: list, lockedBy: p.name };
+    // Enforcement policies send the player into an operation; its result sets their strength.
+    const ops = [];
+    list.forEach((a, i) => {
+      const kind = opKind(a.type);
+      if (!kind) return;
+      let chain = a.chain;
+      if (a.type === 'dueDiligence') chain = this.world.leastMapped(p.country);
+      if (!chain || chain === 'all') chain = CHAIN_IDS[Math.floor(this.rng() * CHAIN_IDS.length)];
+      ops.push({ i, kind, chain, score: null });
+    });
+    this.decisions[p.country] = { actions: list, lockedBy: p.name, ops };
     this.touch();
     this.maybeAutoResolve();
+  }
+
+  reportOp(playerId, index, score) {
+    if (this.phase !== 'decide') throw new GameError('The round has already resolved.');
+    const p = this.players.get(playerId);
+    const d = p?.country && this.decisions[p.country];
+    const op = d?.ops.find((x) => x.i === Number(index));
+    if (!op) throw new GameError('No operation to report.');
+    const v = Number(score);
+    op.score = Number.isFinite(v) ? Math.round(Math.max(0, Math.min(1, v)) * 100) / 100 : 0;
+    this.touch();
+    this.maybeAutoResolve();
+  }
+
+  /** A country is ready when its policies are locked and every operation is done. */
+  isReady(c) {
+    const d = this.decisions[c];
+    return Boolean(d) && d.ops.every((x) => x.score != null);
+  }
+
+  /**
+   * What-if for one player's draft: the same round resolved with and without these
+   * policies (other countries hold course), so the difference is the policies' own effect.
+   */
+  preview(playerId, rawActions) {
+    if (this.phase !== 'decide') throw new GameError('Previews are only available while deciding.');
+    const p = this.players.get(playerId);
+    if (!p?.country) throw new GameError('Pick a country first.');
+    const c = p.country;
+    const list = [];
+    for (const raw of Array.isArray(rawActions) ? rawActions.slice(0, ACTIONS_PER_ROUND) : []) {
+      try {
+        list.push({ ...normalizeAction(c, raw), op: DEFAULT_OP });
+      } catch {
+        /* ignore incomplete drafts */
+      }
+    }
+    const run = (own) => {
+      const w = this.world.clone();
+      const r = w.resolveRound({ [c]: own }, this.event);
+      w.startRound(null);
+      const next = w.resolveRound({}, null);
+      return { now: r.after[c], later: next.after[c], headlines: r.headlines, trust: w.s.trust[c] };
+    };
+    const base = run([]);
+    const withIt = run(list);
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const deltas = Object.fromEntries([...METRICS, 'score'].map((m) => [m, r1(withIt.now[m] - base.now[m])]));
+    const later = Object.fromEntries([...METRICS, 'score'].map((m) => [m, r1(withIt.later[m] - base.later[m])]));
+    const trust = Object.fromEntries(COUNTRY_IDS.filter((d) => d !== c).map((d) => [d, r1(withIt.trust[d] - base.trust[d])]).filter(([, v]) => v));
+    return { deltas, later, trust, notes: withIt.headlines.filter((x) => x.country === c && x.note).map((x) => x.note) };
   }
 
   unsubmit(playerId) {
@@ -251,7 +320,7 @@ export class Room {
   maybeAutoResolve() {
     if (this.phase !== 'decide') return;
     const humans = this.humanCountries();
-    if (humans.size > 0 && [...humans].every((c) => this.decisions[c])) this.resolve();
+    if (humans.size > 0 && [...humans].every((c) => this.isReady(c))) this.resolve();
   }
 
   forceResolve(playerId) {
@@ -268,26 +337,38 @@ export class Room {
     const actions = {};
     const control = {};
     const profileMoves = [];
+    const deliberations = [];
+    const opResults = {};
+    const pool = candidatePool(this.world, event);
     for (const c of COUNTRY_IDS) {
       if (this.decisions[c]) {
-        actions[c] = this.decisions[c].actions;
+        const d = this.decisions[c];
+        // An operation the player never finished counts as a weak one.
+        actions[c] = d.actions.map((a, i) => {
+          const op = d.ops.find((x) => x.i === i);
+          return op ? { ...a, op: op.score ?? MISSED_OP } : a;
+        });
+        opResults[c] = d.ops.map((x) => ({ kind: x.kind, chain: x.chain, score: x.score ?? MISSED_OP, missed: x.score == null }));
         control[c] = 'human';
       } else if (humans.has(c)) {
         actions[c] = []; // a team that didn't lock in in time does nothing
         control[c] = 'idle';
       } else {
-        const { actions: list, profileMove } = chooseAI(this.world, c, event, this.rng);
-        actions[c] = list;
+        const { actions: list, profileMove, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
+        actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
         control[c] = 'ai';
         if (profileMove) profileMoves.push(profileMove);
+        if (deliberation) deliberations.push({ country: c, ...deliberation });
       }
     }
     const report = this.world.resolveRound(actions, event);
     report.control = control;
     report.profileMoves = profileMoves;
+    report.deliberations = deliberations;
+    report.opResults = opResults;
     report.actions = actions;
     this.report = report;
-    this.reports.push({ round: report.round, event: event.id, headlines: report.headlines, profileMoves, control });
+    this.reports.push({ round: report.round, event: event.id, headlines: report.headlines, profileMoves, control, actions: stripOps(actions) });
     this.phase = 'resolve';
     this.touch();
   }
@@ -324,6 +405,7 @@ export class Room {
       deadline: this.deadline,
       report: this.report,
       reports: this.reports,
+      agendas: this.agendas,
       lastActivity: this.lastActivity,
     };
   }
@@ -343,13 +425,50 @@ export class Room {
       deadline: data.deadline,
       report: data.report,
       reports: data.reports,
+      agendas: data.agendas ?? null,
       lastActivity: data.lastActivity,
     });
+    for (const d of Object.values(room.decisions ?? {})) d.ops ??= [];
     room.scheduleTimer();
     return room;
   }
 
   // ---------- views ----------
+
+  /** Final ranking: the Leadership rating (short term, long term, efficiency, agenda). */
+  leadership() {
+    const agendas = evaluateAgendas(this.world, this.agendas);
+    const met = Object.fromEntries(Object.entries(agendas).map(([c, a]) => [c, Boolean(a?.met)]));
+    const players = (c) => [...this.players.values()].filter((p) => p.country === c).map((p) => p.name);
+    return {
+      ratings: leadershipRatings(this.world.s, met).map((r) => ({ ...r, players: players(r.country), human: players(r.country).length > 0 })),
+      agendas,
+      outcome: worldOutcome(this.world.s),
+      strategies: strategyProfiles(this.reports.map((r) => ({ actions: r.actions ?? {} }))),
+      weights: WEIGHTS,
+      agendaBonus: AGENDA_BONUS,
+    };
+  }
+
+  /** This round's strategic standoff for a country, simulated once and cached. */
+  matrixFor(c) {
+    const key = `${this.roundIndex}:${c}`;
+    this.matrices[key] ??= payoffMatrix(this.world, c, this.event);
+    return this.matrices[key];
+  }
+
+  /** Live pressure gauges for leaders whose profile is wired into the game. */
+  pressures() {
+    const out = {};
+    for (const c of COUNTRIES) {
+      const leader = getLeader(c.leaderId);
+      const resp = leader && isPlayable(leader) ? PROFILE_RESPONSES[leader.id] : null;
+      if (!resp?.meters) continue;
+      const vals = resp.meters(this.world);
+      out[c.id] = leader.meters.map((m) => ({ id: m.id, label: m.label, value: Math.round(vals[m.id] ?? m.start), hot: m.hotAbove != null && (vals[m.id] ?? 0) > m.hotAbove }));
+    }
+    return out;
+  }
 
   standings() {
     const start = this.world.s.history[0].metrics;
@@ -387,7 +506,7 @@ export class Room {
           leader: leader ? { name: leader.name, role: leader.role, ready: isPlayable(leader) } : null,
           players: [...this.players.values()].filter((p) => p.country === c.id).map((p) => ({ name: p.name, connected: p.connected })),
           control: humans.has(c.id) ? 'human' : 'ai',
-          locked: this.phase === 'decide' ? Boolean(this.decisions[c.id]) : undefined,
+          locked: this.phase === 'decide' ? this.isReady(c.id) : undefined,
         };
       }),
       players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, connected: p.connected, country: p.country, isHost: p.id === this.hostId })),
@@ -401,25 +520,34 @@ export class Room {
     };
     if (this.event) {
       const e = this.event;
-      snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, text: e.text, bullets: e.bullets };
+      snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, focus: e.focus, place: e.place, text: e.text, bullets: e.bullets };
     }
     if (this.phase === 'decide' && myCountry) {
       const d = this.decisions[myCountry];
-      snap.myDecision = d ? { actions: d.actions, lockedBy: d.lockedBy } : null;
+      snap.myDecision = d ? { actions: d.actions, lockedBy: d.lockedBy, ops: d.ops } : null;
+    }
+    if (this.phase === 'decide' && myCountry) snap.matrix = this.matrixFor(myCountry);
+    if (started) {
+      snap.pressures = this.pressures();
+      const a = myCountry && this.agendas ? getAgenda(myCountry, this.agendas[myCountry]) : null;
+      snap.myAgenda = a ? { id: a.id, text: a.text, met: Boolean(a.check(this.world, myCountry)) } : null;
     }
     if (this.phase === 'resolve' || this.phase === 'final') {
       const r = this.report;
       snap.report = {
         round: r.round, event: r.event, headlines: r.headlines, adjustments: r.adjustments,
         before: r.before, after: r.after, control: r.control, profileMoves: r.profileMoves,
+        deliberations: r.deliberations ?? [], opResults: r.opResults ?? {},
         statusBefore: myCountry ? r.beforeStatus[myCountry] : r.beforeStatus.US,
       };
       snap.reports = this.reports.map((x) => ({ round: x.round, event: x.event, headlines: x.headlines }));
     }
-    if (this.phase === 'final') snap.final = { standings: this.standings() };
+    if (this.phase === 'final') snap.final = { standings: this.standings(), ...this.leadership() };
     return snap;
   }
 }
+
+const stripOps = (actions) => Object.fromEntries(Object.entries(actions).map(([c, list]) => [c, list.map(({ op, ...a }) => a)]));
 
 /** Static reference data sent once per snapshot (small). */
 const STATIC = {
@@ -428,5 +556,5 @@ const STATIC = {
   actions: ACTIONS,
   tierLabels: TIER_LABEL,
   riskHigh: RISK_HIGH,
-  events: EVENTS.map((e) => ({ id: e.id, title: e.title, icon: e.icon, category: e.category })),
+  events: EVENTS.map((e) => ({ id: e.id, title: e.title, icon: e.icon, art: e.art, category: e.category, place: e.place })),
 };

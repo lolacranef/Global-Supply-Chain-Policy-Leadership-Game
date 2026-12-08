@@ -4,6 +4,14 @@
 import { s, h, withTip } from '../dom.js';
 import { STATUS_TEXT } from './map.js';
 
+/** Black or white text, whichever reads better on a fill. */
+export function inkOn(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lin = (c) => ((c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const L = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return (L + 0.05) / 0.05 > 1.05 / (L + 0.05) ? '#0b0f14' : '#ffffff';
+}
+
 const W = 1000;
 const H0 = 380;
 const COL_X = [40, 300, 560];
@@ -19,7 +27,7 @@ export function renderTiers({ view, chain, countries, chainMeta, tierLabels, ris
   const svg = s('svg', { viewBox: `0 0 ${W} ${H0}`, class: 'tiers', role: 'img', 'aria-label': `Supplier tiers for ${chainMeta.name}` });
   svg.append(s('defs', {},
     s('pattern', { id: 'hatch', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
-      s('rect', { width: 8, height: 8, fill: '#eef2f6' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#c3ced9', 'stroke-width': 3 }))));
+      s('rect', { width: 8, height: 8, fill: '#16212d' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#2b3a4c', 'stroke-width': 3 }))));
 
   const blocks = [[], [], []];
   for (let st = 0; st < 3; st++) {
@@ -83,7 +91,7 @@ export function renderTiers({ view, chain, countries, chainMeta, tierLabels, ris
         continue;
       }
       const n = b.n;
-      const color = colorOf[n.owner] ?? '#52606d';
+      const color = colorOf[n.owner] ?? '#7d8fa5';
       const g = s('g', { class: `tier-block st-${n.status}`, tabindex: 0 },
         s('rect', { x, y: b.y, width: COL_W, height: b.h, rx: 6, class: 'tb-bg' }),
         s('rect', { x, y: b.y, width: 6, height: b.h, rx: 2, fill: color }),
@@ -105,7 +113,7 @@ export function renderTiers({ view, chain, countries, chainMeta, tierLabels, ris
   }
 
   if (viewer) {
-    const ink = viewer.color === '#f2a600' ? '#0b0b0b' : '#ffffff'; // label ink inside a categorical fill
+    const ink = inkOn(viewer.color); // label ink inside a categorical fill
     svg.append(s('g', { class: 'tier-you', fill: ink },
       s('rect', { x: YOU_X, y: youY - 40, width: 120, height: 80, rx: 10, fill: viewer.color }),
       s('text', { x: YOU_X + 60, y: youY - 4, class: 'ty-name' }, viewer.short),

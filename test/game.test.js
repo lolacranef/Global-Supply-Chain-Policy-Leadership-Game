@@ -2,9 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Room, GameError } from '../shared/game.js';
 import { mulberry32 } from '../shared/engine.js';
+import { AI_CONFIG } from '../shared/world/ai.js';
+
+AI_CONFIG.sims = 1; // keep the Monte Carlo leaders cheap in tests
 
 const newRoom = () => new Room('TEST', { rng: mulberry32(1) });
-const TWO = [{ type: 'joinClub' }, { type: 'audit', chain: 'solar' }];
+const TWO = [{ type: 'joinClub' }, { type: 'stockpile', chain: 'solar' }];
 
 function setup() {
   const room = newRoom();
@@ -120,6 +123,7 @@ test('a room survives a save/restore round trip mid-round', () => {
   room.start(a.id);
   room.submit(a.id, TWO);
   room.submit(b.id, [{ type: 'tariff', target: 'CN' }, { type: 'dueDiligence' }]);
+  room.reportOp(b.id, 1, 0.7);
   room.next(a.id);
   room.submit(b.id, TWO);
   const restored = Room.fromJSON(JSON.parse(JSON.stringify(room.toJSON())));
@@ -148,4 +152,54 @@ test('a restored room re-arms the round timer', async () => {
   restored.resume(a.token);
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(restored.phase, 'resolve');
+});
+
+test('enforcement policies wait for their operation; the result sets their strength', () => {
+  const { room, a, b } = setup();
+  room.start(a.id);
+  room.submit(a.id, [{ type: 'forcedLaborBan', chain: 'battery' }, { type: 'joinClub' }]);
+  room.submit(b.id, TWO);
+  const snap = room.snapshotFor(a.id);
+  assert.equal(room.phase, 'decide', 'EU still has a customs check to run');
+  assert.equal(snap.countries.find((c) => c.id === 'EU').locked, false);
+  assert.deepEqual(snap.myDecision.ops.map((x) => [x.i, x.kind, x.chain, x.score]), [[0, 'customs', 'battery', null]]);
+  assert.throws(() => room.reportOp(a.id, 1, 1), /No operation/);
+  room.reportOp(a.id, 0, 0.8);
+  assert.equal(room.phase, 'resolve');
+  assert.equal(room.world.s.leak.EU.battery, 0.1);
+  assert.deepEqual(room.snapshotFor(a.id).report.opResults.EU, [{ kind: 'customs', chain: 'battery', score: 0.8, missed: false }]);
+});
+
+test('previews show a draft policy\'s own effect without changing the world', () => {
+  const { room, a } = setup();
+  room.start(a.id);
+  const before = JSON.stringify(room.world.s);
+  const p = room.preview(a.id, [{ type: 'dueDiligence' }, { type: 'stockpile', chain: 'magnet' }]);
+  assert.equal(JSON.stringify(room.world.s), before);
+  assert.ok(p.deltas.transparency > 0, 'disclosure law raises transparency');
+  assert.ok(p.deltas.prosperity < 0, 'and costs money');
+  assert.ok(p.later.transparency >= p.deltas.transparency);
+  assert.deepEqual(room.preview(a.id, [{ type: 'bogus' }]).deltas.score, 0);
+});
+
+test('final results rank leaders on short-term, long-term and efficiency, with secret agendas', () => {
+  const { room, a, b } = setup();
+  room.updateSettings(a.id, { rounds: 2, timerSec: 0 });
+  room.start(a.id);
+  assert.ok(room.snapshotFor(a.id).myAgenda.text.length > 10);
+  for (let r = 0; r < 2; r++) {
+    room.submit(a.id, TWO);
+    room.submit(b.id, TWO);
+    room.next(a.id);
+  }
+  const f = room.snapshotFor(b.id).final;
+  assert.equal(f.ratings.length, 7);
+  for (const r of f.ratings) {
+    const expect = f.weights.short * r.short + f.weights.long * r.long + f.weights.efficiency * r.efficiency + r.agenda;
+    assert.ok(Math.abs(expect - r.total) < 0.2, r.country);
+  }
+  assert.ok(f.ratings[0].total >= f.ratings[6].total);
+  assert.equal(Object.keys(f.agendas).length, 7);
+  assert.ok(f.outcome.title && f.outcome.text);
+  assert.ok(room.snapshotFor(a.id).pressures.US.length === 5, 'Trump profile gauges');
 });

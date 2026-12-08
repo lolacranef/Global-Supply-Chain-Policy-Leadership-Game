@@ -21,7 +21,19 @@ Each round:
    - **Ethics:** forced-labor import bans, supply-chain due-diligence laws, supplier audits.
    - **Resilience:** reshoring or friend-shoring investment, stockpiles.
    - **Alliances:** the critical-minerals club, diplomacy.
-4. **The round resolves.** Every country's moves play out in a feed. Fallout is listed, the map highlights what changed, and the score dashboards update.
+   Each card shows a **projected impact** before you commit: the host simulates the world with and without your draft, this round and next.
+4. **You run the enforcement.** A forced-labor ban triggers a **customs document check**: compare three shipments' declarations with the verified records and flag the falsified fields. Due-diligence laws and audits trigger a **beneficial-ownership trace**: follow control through holding companies, nominees and dual-class shares to the real owner. How well you do sets how much banned goods leak through, or how deep the chain gets mapped.
+5. **The round resolves.** Every country's moves play out in a feed. The results show how each virtual leader deliberated, the fallout, your operation results and the running Leadership rating.
+
+### Game theory
+
+Each round the **strategic analysis** panel sets your country against your main rival as a 2×2 game: escalate (each side's strongest lever, export controls where it dominates a stage you depend on, tariffs otherwise) or cooperate (diplomacy). Each cell is simulated two rounds ahead. The panel marks the Nash equilibrium and the best joint outcome, and names the game: Prisoner's Dilemma, coordination game, dominant strategy and so on. The economy is built so these dilemmas are real. Tariffs raise revenue but hurt the target's exports, and controlling a bottleneck earns pricing rent.
+
+At the end of the game, each leader's moves are classified as a repeated-game strategy: tit-for-tat, unconditional cooperator, first-striker or opportunist.
+
+### Virtual leaders
+
+Countries nobody picks are run by **virtual leaders** that plan by Monte Carlo simulation. Each shortlists six plans and plays each one forward two rounds across six simulated futures, including rivals' likely moves, tit-for-tat retaliation and enforcement luck. It scores the futures with its persona and picks with odds that rise with the payoff. The results screen shows each leader's deliberation. The U.S. uses the persona from its leader profile. Shell leaders use a clearly labeled generic national-interest persona. Click **Briefing** on any country for a dossier covering its strengths, dependencies, labor-rights exposure, levers, relations, and the leader's persona or profile status.
 
 ### Scoring
 
@@ -34,7 +46,20 @@ Each country has four scores from 0 to 100:
 | **Transparency** | How many supplier tiers you have mapped |
 | **Ethics** | Forced- and child-labor exposure in what actually flows to you, including suppliers you can't see |
 
-The overall score is the average of the four. Countries start in different places, so the winner is whoever **improves their score the most**.
+The overall score is the average of the four.
+
+### Winning: the Leadership rating
+
+One leader wins. The Leadership rating weighs:
+
+| Part | Weight | Measures |
+| --- | --- | --- |
+| Short term | 40% | Average change in Prosperity and Supply security across rounds: crisis management |
+| Long term | 40% | Progress in Transparency, Ethics, supply Resilience and Prosperity as a share of the room each had to improve, so strong and weak starting positions compete fairly |
+| Efficiency | 20% | Overall improvement per unit of policy cost |
+| Secret agenda | +6 | Each country draws a hidden goal at the start, such as "finish with the highest Ethics" or "end with trust of 70 or more with Mexico" |
+
+The final screen also names the **world outcome**, for example Traceable Trade, Fortress Blocs, Trade-War Spiral, Race to the Bottom or Managed Interdependence.
 
 The key mechanic: **a forced-labor ban only blocks suppliers you can see.** You map deeper tiers with a due-diligence law (one more tier each round), supplier audits (one chain, all tiers at once), the minerals club (members share what they've mapped), or public revelations in the news. The ban itself costs you supply, so resilience matters too.
 
@@ -42,7 +67,7 @@ The key mechanic: **a forced-labor ban only blocks suppliers you can see.** You 
 
 | Country | Leader | Profile |
 | --- | --- | --- |
-| United States | Donald J. Trump | **Ready**: when the computer runs the U.S., linked crises draw its move from the profile odds, and the results screen shows them |
+| United States | Donald J. Trump | **Ready**: the virtual leader plans with a persona from the profile, and linked crises draw its move from the profile odds |
 | China | Xi Jinping | Shell |
 | European Union | Ursula von der Leyen | Shell |
 | Canada | Mark Carney | Shell |
@@ -50,7 +75,7 @@ The key mechanic: **a forced-labor ban only blocks suppliers you can see.** You 
 | India | Narendra Modi | Shell |
 | Japan | Sanae Takaichi | Shell |
 
-Countries with a shell profile use a generic computer strategy. To fill in a shell and wire it into the game, follow [shared/leaders/TEMPLATE.md](shared/leaders/TEMPLATE.md). The original forecasting design for the Trump profile is in [docs/Leadership_Forecast_Desk_Simulation.md](docs/Leadership_Forecast_Desk_Simulation.md).
+Countries with a shell profile use a generic, clearly labeled strategy. Avatars are monograms, not likenesses. To fill in a shell and wire it into the game, follow [shared/leaders/TEMPLATE.md](shared/leaders/TEMPLATE.md). The original forecasting design for the Trump profile is in [docs/Leadership_Forecast_Desk_Simulation.md](docs/Leadership_Forecast_Desk_Simulation.md).
 
 ## Multiplayer on GitHub Pages (peer-to-peer)
 
@@ -86,20 +111,24 @@ A round resolves when every human country has locked in, when the timer runs out
 
 ```bash
 npm test                 # node:test suites (sim rules, room logic, hub, map projection, profiles)
-npm run sim:world        # all-computer balance check: 1,000 games, average score change per country
+npm run sim:world        # all-computer balance check: ratings, wins, agendas, world outcomes, policy mix
+                         #   options: --games 60 --rounds 8 --sims 6 --seed 1
 npm run sim              # Monte Carlo study of the Trump profile's odds
 npm run build:map        # regenerate public/viz/map-data.js from Natural Earth (dev dependencies)
 ```
 
 ```
 server/index.js        Node server mode: static files + WebSocket endpoint (/ws)
-shared/world/          The simulation: countries, facilities, actions, events, computer players
+shared/world/          The simulation: countries, facilities, actions, events, virtual leaders (ai.js),
+                       game theory (strategy.js), scoring, agendas, enforcement operations
 shared/game.js         Room: lobby → decide → resolve → final
 shared/hub.js          Routes protocol messages between connections and rooms
 shared/engine.js       Profile odds (used for leader-driven computer moves)
 shared/leaders/        One file per leader profile, plus TEMPLATE.md
 public/                Browser client (vanilla JS, no build step)
-public/viz/            Map, tier diagram, charts and event art (SVG)
+public/viz/            Map, tier diagram, charts, intel maps and icons (SVG)
+public/ops/            Customs document check and beneficial-ownership trace
+public/dossier.js      Leader briefings
 public/net.js          Transports: WebSocket, P2P host, P2P guest
 tools/build-map.js     Builds the projected world map
 sim/                   Balance and Monte Carlo CLIs
@@ -118,3 +147,6 @@ The side that runs the hub is authoritative: the Node server, or the host's brow
 - Supplier shares and risk levels are simplified, illustrative values, not audited data.
 - The economy is a deliberately small model built for gameplay. Its effects are directional, not forecasts.
 - Only the U.S. leader profile is filled in; the other countries use a generic computer strategy.
+- Operation scores are reported by each player's browser, so a determined player could fake them. Use the Node server and trusted players for competitive play.
+- In P2P mode the host's browser runs the Monte Carlo simulations, about one second per round.
+- All companies, vessels and owners in the operations are fictional.

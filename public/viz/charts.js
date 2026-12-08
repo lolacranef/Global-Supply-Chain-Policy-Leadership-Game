@@ -4,14 +4,15 @@
 
 import { h, s, withTip, showTip, hideTip, countUp } from '../dom.js';
 
-const INK2 = '#666666';
-const GRID = '#e7e7e7';
-const AXIS = '#c2c2c2';
-const GOOD = '#006c10';
-const CRIT = '#dc3c3d';
+const INK2 = '#93a4b8';
+const GRID = '#1f2c3b';
+const AXIS = '#3a4c61';
+const GOOD = '#0aac23';
+const CRIT = '#eb6263';
+const SURFACE = '#111a24';
 
 /** One stat tile: label, big number (counts up from `prev`), delta chip, sparkline. */
-export function statTile({ label, value, prev, series, color = '#257de0', hint }) {
+export function statTile({ label, value, prev, series, color = '#338ced', hint }) {
   const num = h('div', { class: 'kpi-value' }, value.toFixed(1));
   queueMicrotask(() => countUp(num, prev, value));
   const d = prev == null ? null : Math.round((value - prev) * 10) / 10;
@@ -38,7 +39,7 @@ export function sparkline(values, color, label) {
   const d = values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
   const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'spark', preserveAspectRatio: 'none', role: 'img', 'aria-label': `${label} by round` },
     s('path', { d, fill: 'none', stroke: color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' }),
-    s('circle', { cx: x(values.length - 1), cy: y(values[values.length - 1]), r: 3, fill: color, stroke: '#fff', 'stroke-width': 2 }));
+    s('circle', { cx: x(values.length - 1), cy: y(values[values.length - 1]), r: 3, fill: color, stroke: SURFACE, 'stroke-width': 2 }));
   // Hover: nearest round
   svg.addEventListener('pointermove', (e) => {
     const r = svg.getBoundingClientRect();
@@ -82,7 +83,7 @@ export function lineChart(o) {
     const d = ser.values.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
     svg.append(s('path', { d, fill: 'none', stroke: ser.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', opacity: ser.emphasis === false ? 0.45 : 1, class: 'line-draw' }));
     const last = ser.values.length - 1;
-    svg.append(s('circle', { cx: x(last), cy: y(ser.values[last]), r: 4, fill: ser.color, stroke: '#fff', 'stroke-width': 2 }));
+    svg.append(s('circle', { cx: x(last), cy: y(ser.values[last]), r: 4, fill: ser.color, stroke: SURFACE, 'stroke-width': 2 }));
   }
 
   const cross = s('line', { y1: M.t, y2: H - M.b, stroke: AXIS, 'stroke-width': 1, visibility: 'hidden' });

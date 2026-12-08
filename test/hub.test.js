@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Hub } from '../shared/hub.js';
+import { AI_CONFIG } from '../shared/world/ai.js';
+
+AI_CONFIG.sims = 1; // keep the Monte Carlo leaders cheap in tests
 
 function conn(extra = {}) {
   const c = { inbox: [], send: (m) => c.inbox.push(m), ...extra };
@@ -25,6 +28,12 @@ test('hub routes create, join and play between connections', () => {
   la.message({ type: 'start' });
   la.message({ type: 'submit', actions: [{ type: 'joinClub' }, { type: 'dueDiligence' }] });
   lb.message({ type: 'submit', actions: [{ type: 'joinClub' }, { type: 'stockpile', chain: 'chip' }] });
+  assert.equal(b.last('state').state.phase, 'decide', 'EU owes an ownership trace');
+  const sent = b.inbox.length;
+  la.message({ type: 'preview', key: 'k1', actions: [{ type: 'audit', chain: 'magnet' }] });
+  assert.equal(a.last('preview').key, 'k1');
+  assert.equal(b.inbox.length, sent, 'previews are private and do not broadcast');
+  la.message({ type: 'op', index: 1, score: 0.9 });
   assert.equal(b.last('state').state.phase, 'resolve');
 
   lb.message({ type: 'next' });

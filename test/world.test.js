@@ -4,10 +4,13 @@ import { World } from '../shared/world/sim.js';
 import { EVENTS, getEvent } from '../shared/world/events.js';
 import { chooseAI } from '../shared/world/ai.js';
 import { NODES, CHAINS, COUNTRY_IDS, COUNTRIES } from '../shared/world/data.js';
-import { ACTIONS, normalizeAction } from '../shared/world/actions.js';
+import { ACTIONS, normalizeAction, describeAction } from '../shared/world/actions.js';
 import { mulberry32 } from '../shared/engine.js';
 import { getLeader } from '../shared/leaders/index.js';
 import { PROFILE_RESPONSES } from '../shared/world/ai.js';
+import { AI_CONFIG } from '../shared/world/ai.js';
+
+AI_CONFIG.sims = 1; // keep the Monte Carlo leaders cheap in tests
 
 test('facility shares sum to 100% at every stage of every chain', () => {
   for (const c of CHAINS) {
@@ -75,7 +78,7 @@ test('events apply: revelations, disruptions and end-of-round fallout', () => {
   const e = getEvent('cobalt-expose');
   w.startRound(e);
   assert.ok(w.s.revealed.includes('b0-drc'));
-  const r = w.resolveRound({ EU: [{ type: 'forcedLaborBan', chain: 'battery' }] }, e);
+  const r = w.resolveRound({ EU: [{ type: 'forcedLaborBan', chain: 'battery', op: 1 }] }, e);
   assert.ok(!r.adjustments.some((a) => a.country === 'EU' && a.metric === 'ethics'), 'EU banned the flagged mines');
   assert.ok(r.adjustments.some((a) => a.country === 'US' && a.metric === 'ethics'), 'U.S. kept importing');
 
@@ -99,7 +102,8 @@ test('computer players always return two valid policies, every event', () => {
       w.startRound(e);
       const all = {};
       for (const c of COUNTRY_IDS) {
-        const { actions } = chooseAI(w, c, e, rng);
+        // Most games use the quick heuristic path; a few run the full Monte Carlo deliberation.
+        const { actions } = chooseAI(w, c, e, rng, { sims: g < 2 ? 2 : 0 });
         assert.equal(actions.length, 2, `${c} in ${e.id}`);
         for (const a of actions) assert.doesNotThrow(() => normalizeAction(c, a));
         all[c] = actions;
@@ -132,4 +136,83 @@ test('world state survives JSON round trip', () => {
   w.resolveRound({ US: [{ type: 'invest', chain: 'chip', stage: 1 }, { type: 'dueDiligence' }] }, EVENTS[0]);
   const w2 = new World(JSON.parse(JSON.stringify(w.toJSON())));
   assert.deepEqual(w2.allMetrics(), w.allMetrics());
+});
+
+test('customs checks set how much of a ban leaks; ownership traces set how deep audits reach', () => {
+  const e = getEvent('cobalt-expose');
+  const run = (op) => {
+    const w = new World();
+    w.startRound(e);
+    w.resolveRound({ EU: [{ type: 'forcedLaborBan', chain: 'battery', op }] }, e);
+    return w;
+  };
+  const tight = run(1);
+  const loose = run(0);
+  assert.equal(tight.availability('EU', tight.node('b0-drc')).a, 0);
+  assert.equal(loose.availability('EU', loose.node('b0-drc')).a, 0.5);
+  assert.equal(loose.availability('EU', loose.node('b0-drc')).status, 'banned');
+  assert.ok(tight.metrics('EU').ethics > loose.metrics('EU').ethics, 'airtight ban is more ethical');
+
+  const audit = (op) => {
+    const w = new World();
+    w.startRound(e);
+    w.resolveRound({ US: [{ type: 'audit', chain: 'solar', op }] }, e);
+    return w.s.depth.US.solar;
+  };
+  assert.equal(audit(0.9), 2);
+  assert.equal(audit(0.3), 1);
+});
+
+test('policy costs are tracked for efficiency, and clone() leaves the original untouched', () => {
+  const w = new World();
+  const e = getEvent('typhoon');
+  w.startRound(e);
+  const copy = w.clone();
+  copy.resolveRound({ JP: [{ type: 'invest', chain: 'chip', stage: 2 }, { type: 'stockpile', chain: 'chip' }] }, e);
+  assert.equal(copy.s.spent.JP, 7);
+  assert.equal(w.s.spent.JP, 0);
+  assert.equal(w.s.history.length, 1);
+  assert.ok(copy.metrics('JP').resilience >= 0);
+});
+
+test('virtual leaders deliberate by simulation and report their reasoning', () => {
+  const w = new World();
+  const e = getEvent('typhoon');
+  w.startRound(e);
+  const rng = mulberry32(9);
+  const us = chooseAI(w, 'US', e, rng, { sims: 3 });
+  const cn = chooseAI(w, 'CN', e, rng, { sims: 3 });
+  for (const [r, persona] of [[us, 'profile'], [cn, 'generic']]) {
+    const d = r.deliberation;
+    assert.equal(d.persona, persona);
+    assert.ok(d.options.length >= 2 && d.sims >= 9);
+    const p = d.options.reduce((a, o) => a + o.p, 0);
+    assert.ok(Math.abs(p - 1) < 0.01, 'option odds sum to 1');
+    assert.deepEqual(d.options[d.choice].text, r.actions.map((a) => describeAction(a)));
+  }
+});
+
+test('game theory: payoff matrices find equilibria; strategy profiles read the play', async () => {
+  const { payoffMatrix, strategyProfiles, strongestLever } = await import('../shared/world/strategy.js');
+  const w = new World();
+  const e = getEvent('cobalt-expose');
+  w.startRound(e);
+  assert.equal(strongestLever(w, 'CN', 'US').action.type, 'exportControl', 'China\'s lever is its dominant supply');
+  assert.equal(strongestLever(w, 'MX', 'US').action.type, 'tariff');
+  const m = payoffMatrix(w, 'US', e);
+  assert.equal(m.rival, 'CN');
+  assert.equal(m.cells.length, 2);
+  assert.ok(m.nash.length >= 1 && m.kind);
+  // Each Nash cell is a mutual best response.
+  for (const [i, j] of m.nash) {
+    assert.ok(m.cells[i][j].you >= m.cells[1 - i][j].you);
+    assert.ok(m.cells[i][j].them >= m.cells[i][1 - j].them);
+  }
+  const prof = strategyProfiles([
+    { actions: { US: [{ type: 'tariff', target: 'CN' }], CN: [{ type: 'joinClub' }], EU: [{ type: 'diplomacy', target: 'CN' }] } },
+    { actions: { US: [{ type: 'tariff', target: 'EU' }], CN: [{ type: 'exportControl', chain: 'magnet', target: 'US' }], EU: [] } },
+  ]);
+  assert.equal(prof.CN.id, 'titfortat');
+  assert.equal(prof.EU.id, 'cooperator');
+  assert.equal(prof.US.id, 'aggressor');
 });

@@ -1,11 +1,16 @@
-import { h, hideTip } from './dom.js';
+import { fill, h, hideTip, withTip } from './dom.js';
 import { detectMode, ServerTransport, HostTransport, GuestTransport } from './net.js';
 import { World, METRIC_LABELS } from './shared/world/sim.js';
 import { COUNTRIES, REGIONS, CHAINS, RISK_HIGH } from './shared/world/data.js';
+import { leadershipRatings } from './shared/world/scoring.js';
 import { renderMap, mapLegend } from './viz/map.js';
-import { renderTiers } from './viz/tiers.js';
+import { renderTiers, inkOn } from './viz/tiers.js';
 import { statTile, lineChart, oddsBars } from './viz/charts.js';
-import { eventArt } from './viz/art.js';
+import { intelMap } from './viz/intel.js';
+import { icon } from './viz/icons.js';
+import { customsOp } from './ops/customs.js';
+import { ownershipOp } from './ops/ownership.js';
+import { avatar, openDossier } from './dossier.js';
 
 const $app = document.getElementById('app');
 const $topRight = document.getElementById('topbar-right');
@@ -154,6 +159,12 @@ function onMessage(msg) {
       setRoomInUrl(null);
       render();
       break;
+    case 'preview':
+      if (msg.key === ui.previewKey) {
+        ui.preview = msg;
+        ui.repaintPreview?.();
+      }
+      break;
     case 'error':
       toast(msg.message, true);
       break;
@@ -171,25 +182,35 @@ function toast(text, isErr = false) {
 
 
 // ---------- render ----------
-const ui = { chain: 'battery', viewAs: 'US', homeChain: 0 };
+const ui = {
+  chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'map', group: 'All',
+  introSeen: new Set(), opOpen: false, preview: null, previewKey: null,
+};
 let homeTimer = null;
+let previewTimer = null;
 
 const countryOf = (id) => state.countries.find((c) => c.id === id);
 const chainMeta = (id) => state.static.chains.find((c) => c.id === id);
 const myCountry = () => state.you?.country ?? null;
 const viewFor = () => (myCountry() ? state.view : state.spectatorViews?.[ui.viewAs] ?? state.view);
-const ink = (color) => (color === '#f2a600' ? '#0b0b0b' : '#ffffff');
+const fmt = (v, d = 1) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`;
+const chip = (c) => h('span', { class: 'mini-chip', style: `background:${c.color};color:${inkOn(c.color)}` }, c.short);
+const actionDef = (id) => state.static.actions.find((x) => x.id === id);
 
 function render() {
   renderTopbar();
   renderTicker();
   clearInterval(homeTimer);
   hideTip();
-  $app.replaceChildren();
+  fill($app);
   if (!state) return $app.append(renderHome());
-  $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected, style: 'margin-bottom:1rem' }, connText || 'Reconnecting…'));
+  $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected }, connText || 'Reconnecting…'));
   const view = { lobby: renderLobby, decide: renderDecide, resolve: renderResolve, final: renderFinal }[state.phase];
   $app.append(view());
+  if (state.phase === 'decide') {
+    maybeShowIntel();
+    maybeRunOp();
+  }
 }
 
 function renderTopbar() {
@@ -203,13 +224,30 @@ function renderTopbar() {
     roomBanner.hidden = connected;
     roomBanner.textContent = connText || 'Reconnecting…';
   }
+  const steps = document.getElementById('round-steps');
+  fill(steps);
+  if (state && state.phase !== 'lobby') {
+    for (let i = 0; i < state.totalRounds; i++) {
+      const cls = state.phase === 'final' || i < state.round || (i === state.round && state.phase === 'resolve') ? 'done' : i === state.round ? 'now' : '';
+      steps.append(h('span', { class: `step ${cls}`, title: `Round ${i + 1}` }, i + 1));
+    }
+  }
   const me = state && myCountry() ? countryOf(myCountry()) : null;
-  $topRight.replaceChildren(...[
-    me ? h('span', { class: 'you-chip', style: `background:${me.color};color:${ink(me.color)}` }, me.name) : null,
+  fill($topRight, ...[
+    me && state.phase !== 'lobby' ? h('button', { class: 'ghost small-btn', onclick: () => briefing(me.id) }, icon('intel', 15), ' Briefing') : null,
+    me ? h('span', { class: 'you-chip', style: `--cc:${me.color}` }, h('i', {}), me.name) : null,
     state ? h('button', { class: 'room-chip', title: 'Copy invite link', onclick: copyInvite }, state.code) : null,
-    mode === 'p2p' ? h('span', { class: 'small', title: 'Peer-to-peer: the host’s browser runs the room' }, 'P2P') : null,
+    mode === 'p2p' ? h('span', { class: 'small muted', title: 'Peer-to-peer: the host’s browser runs the room' }, 'P2P') : null,
     h('span', { class: `conn-dot${connected ? '' : ' off'}`, title: connected ? 'Connected' : connText || 'Not connected' }),
   ].filter(Boolean));
+}
+
+function briefing(cid) {
+  openDossier(cid, {
+    pressures: state?.pressures,
+    agenda: cid === myCountry() ? state.myAgenda : null,
+    live: state && state.phase !== 'lobby' ? state.world.metrics[cid] : null,
+  });
 }
 
 function renderTicker() {
@@ -219,23 +257,21 @@ function renderTicker() {
     return;
   }
   const items = [];
-  if (state.event) items.push({ tag: 'BREAKING', text: `${state.event.icon} ${state.event.title}` });
+  if (state.event) items.push({ tag: state.phase === 'decide' ? 'Breaking' : 'Developing', text: `${state.event.title} · ${state.event.place ?? ''}` });
   const reports = state.reports ?? [];
   const last = state.phase === 'decide' ? reports[reports.length - 1] : state.report;
   for (const hl of last?.headlines ?? []) items.push({ country: hl.country, text: hl.text });
-  for (const pm of state.report?.profileMoves ?? []) items.push({ tag: pm.leader.toUpperCase(), text: pm.text });
+  for (const pm of state.report?.profileMoves ?? []) items.push({ tag: pm.leader, text: pm.text });
   if (!items.length) {
     $t.hidden = true;
     return;
   }
   const row = () => items.map((it) => {
     const c = it.country && countryOf(it.country);
-    return h('span', { class: 'tick' },
-      it.tag ? h('b', { class: 'tick-tag' }, it.tag) : h('b', { class: 'tick-country', style: `background:${c.color};color:${ink(c.color)}` }, c.short),
-      it.text);
+    return h('span', { class: 'tick' }, it.tag ? h('b', { class: 'tick-tag' }, it.tag) : chip(c), it.text);
   });
-  const duration = Math.max(25, items.length * 6);
-  $t.replaceChildren(h('div', { class: 'ticker-track', style: `animation-duration:${duration}s` }, row(), row()));
+  const duration = Math.max(30, items.length * 7);
+  fill($t, h('div', { class: 'ticker-track', style: `animation-duration:${duration}s` }, row(), row()));
   $t.hidden = false;
 }
 
@@ -271,66 +307,62 @@ function renderHome() {
   nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (presetCode ? join() : create()));
   codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
 
-  // Live demo map of today's world, cycling through the four chains.
   const demo = new World();
   const demoView = demo.view('US', true);
   const mapBox = h('div', { class: 'hero-map' });
   const caption = h('div', { class: 'hero-caption' });
   const drawDemo = () => {
     const chain = CHAINS[ui.homeChain % CHAINS.length];
-    mapBox.replaceChildren(renderMap({ view: { ...demoView, country: null }, chain: chain.id, countries: COUNTRIES, regions: REGIONS, chainMeta: chain, riskHigh: RISK_HIGH, compact: true }));
-    caption.replaceChildren(h('b', {}, `${chain.icon} ${chain.name}`), ` · ${chain.stages.join(' → ')}`);
+    fill(mapBox, renderMap({ view: { ...demoView, country: null }, chain: chain.id, countries: COUNTRIES, regions: REGIONS, chainMeta: chain, riskHigh: RISK_HIGH, compact: true }));
+    fill(caption, icon(chain.id, 16), h('b', {}, ` ${chain.name}`), h('span', { class: 'muted' }, ` · ${chain.stages.join(' → ')}`));
   };
   drawDemo();
   homeTimer = setInterval(() => {
     ui.homeChain++;
     drawDemo();
-  }, 5000);
+  }, 6000);
 
+  const feature = (ic, title, text) => h('div', { class: 'feature' }, h('span', { class: 'feature-ico' }, icon(ic, 20)), h('div', {}, h('b', {}, title), h('span', {}, text)));
   return h('div', { class: 'stack' },
     h('section', { class: 'hero' },
       h('div', { class: 'stack' },
-        h('h1', {}, 'Lead a country through a supply-chain crisis.'),
+        h('div', { class: 'eyebrow' }, icon('globe', 14), ' Multiplayer strategy simulation'),
+        h('h1', {}, 'Govern a country through a decade of supply-chain shocks.'),
         h('p', { class: 'lead' },
-          'Each player governs a country: the U.S., China, the EU, Canada, Mexico, India or Japan. Every round a crisis hits the world’s battery, magnet, chip and solar supply chains. ',
-          'You set policy (tariffs, export controls, forced-labor bans, disclosure laws, audits, reshoring, alliances) and watch the effects ripple across the map.'),
-        h('div', { class: 'pillars' },
-          pillar('💰', 'Prosperity', 'Exports, prices and the cost of your policies'),
-          pillar('🛡️', 'Supply security', 'Enough supply, not too dependent on one rival'),
-          pillar('🔎', 'Transparency', 'How much of your supply chain you can see'),
-          pillar('⚖️', 'Ethics', 'Forced and child labor in what actually flows in')),
-      ),
+          'Lead the U.S., China, the EU, Canada, Mexico, India or Japan. Each round a crisis hits the battery, magnet, chip or solar supply chain. ',
+          'Set trade, ethics and resilience policy, run enforcement operations, and outmaneuver rival leaders who plan by simulation.'),
+        h('div', { class: 'features' },
+          feature('dice', 'Leaders that simulate', 'Computer-run leaders test every plan across dozens of possible futures, shaped by their persona.'),
+          feature('matrix', 'Game theory, live', 'Each round shows your standoff with a rival as a payoff matrix, with its Nash equilibrium.'),
+          feature('doc', 'Field operations', 'Enforce bans with customs document checks; trace hidden owners behind suppliers.'),
+          feature('trophy', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.'))),
       h('div', { class: 'panel stack join-panel' },
-        h('label', { class: 'field' }, 'Name', nameInput),
+        h('h3', {}, 'Enter the situation room'),
+        h('label', { class: 'field' }, 'Your name', nameInput),
         presetCode
           ? h('div', { class: 'stack' },
-              h('div', { class: 'row' }, codeInput, h('button', { class: 'primary', onclick: join }, `Join room ${presetCode}`)),
+              h('div', { class: 'row' }, codeInput, h('button', { class: 'primary grow', onclick: join }, `Join room ${presetCode}`)),
               h('div', { class: 'divider' }, 'or'),
               h('button', { onclick: create }, 'Create a new room'))
           : h('div', { class: 'stack' },
               h('button', { class: 'primary', onclick: create, style: 'width:100%' }, 'Create a room'),
               h('div', { class: 'divider' }, 'or join one'),
-              h('div', { class: 'row' }, codeInput, h('button', { onclick: join }, 'Join'))),
+              h('div', { class: 'row' }, codeInput, h('button', { class: 'grow', onclick: join }, 'Join'))),
         h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
         mode === 'p2p'
           ? h('p', { class: 'small muted' }, 'Peer-to-peer mode: whoever creates the room hosts it from their browser tab, and other players connect to them directly.')
-          : null,
-      ),
-    ),
+          : null)),
     h('section', { class: 'panel map-panel' },
-      h('div', { class: 'spread' }, h('h3', {}, 'Today’s supply chains'), caption),
+      h('div', { class: 'spread' }, h('h3', {}, 'Global supply chains, today'), caption),
       mapBox,
-      mapLegend()),
-  );
+      mapLegend()));
 }
-
-const pillar = (icon, title, text) => h('div', { class: 'pillar' }, h('span', { class: 'pillar-icon' }, icon), h('b', {}, title), h('span', {}, text));
 
 // ---------- lobby ----------
 function controlLabel(c) {
   if (c.players.length) return `Played by ${c.players.map((p) => p.name).join(', ')}`;
-  if (c.leader?.ready) return `Computer, driven by the ${c.leader.name} profile`;
-  return 'Computer, generic strategy (leader profile pending)';
+  if (c.leader?.ready) return 'Virtual leader · profile-driven persona';
+  return 'Virtual leader · generic strategy';
 }
 
 function renderLobby() {
@@ -342,13 +374,15 @@ function renderLobby() {
   const cards = h('div', { class: 'country-grid' },
     state.countries.map((c) => h('div', { class: `country-card${c.id === mine ? ' mine' : ''}`, style: `--cc:${c.color}` },
       h('div', { class: 'cc-top' },
-        h('span', { class: 'cc-dot' }),
-        h('div', {}, h('div', { class: 'cc-name' }, c.name), h('div', { class: 'cc-leader' }, c.leader ? `${c.leader.name}` : '')),
-        c.leader?.ready ? h('span', { class: 'badge' }, 'Profile ready') : h('span', { class: 'badge pending' }, 'Profile pending')),
+        avatar(c, c.leader?.name),
+        h('div', { class: 'grow' }, h('div', { class: 'cc-name' }, c.name), h('div', { class: 'cc-leader' }, c.leader ? `${c.leader.name}` : ''), h('div', { class: 'cc-role' }, c.leader?.role ?? '')),
+        c.leader?.ready ? h('span', { class: 'badge' }, 'Profile') : h('span', { class: 'badge pending' }, 'Shell')),
       h('div', { class: 'cc-control' }, controlLabel(c)),
-      c.id === mine
-        ? h('button', { class: 'ghost', onclick: () => send({ type: 'claim', country: null }) }, 'Leave this country')
-        : h('button', { class: c.players.length ? '' : 'primary', onclick: () => send({ type: 'claim', country: c.id }) }, c.players.length ? `Join ${c.short}'s team` : `Play as ${c.short}`),
+      h('div', { class: 'row' },
+        h('button', { class: 'ghost', onclick: () => briefing(c.id) }, icon('intel', 15), ' Briefing'),
+        c.id === mine
+          ? h('button', { class: 'ghost grow', onclick: () => send({ type: 'claim', country: null }) }, 'Leave')
+          : h('button', { class: `grow ${c.players.length ? '' : 'primary'}`, onclick: () => send({ type: 'claim', country: c.id }) }, c.players.length ? `Join ${c.short}` : `Lead ${c.short}`)),
     )));
 
   const roundsSel = h('select', { disabled: !isHost, onchange: (e) => set({ rounds: Number(e.target.value) }) },
@@ -363,18 +397,16 @@ function renderLobby() {
     h('section', { class: 'stack' },
       h('div', { class: 'panel stack' },
         h('div', { class: 'spread' },
-          h('div', {}, h('h3', {}, 'Room code'), h('div', { class: 'room-code' }, state.code)),
+          h('div', {}, h('div', { class: 'eyebrow' }, 'Room code'), h('div', { class: 'room-code' }, state.code)),
           h('button', { onclick: copyInvite }, 'Copy invite link')),
-        h('p', { class: 'muted small' }, 'Teammates join with this code or the invite link. Several players can share a country as a team. Countries nobody picks are run by the computer.'),
+        h('p', { class: 'muted small' }, 'Share the code or link. Several players can lead one country as a cabinet. Countries nobody picks are run by virtual leaders that plan by Monte Carlo simulation.'),
         isP2PHost()
           ? h('p', { class: 'banner-warn' }, 'You’re hosting from this browser tab. Keep it open until the game ends. If it closes or refreshes, the game pauses and picks up again when you reopen the page.')
-          : null,
-      ),
+          : null),
       h('div', { class: 'panel stack' },
         h('div', { class: 'spread' }, h('h2', {}, 'Choose your country'),
-          mine ? null : h('span', { class: 'muted small' }, 'You’re spectating until you pick one.')),
-        cards),
-    ),
+          mine ? null : h('span', { class: 'muted small' }, 'You’re observing until you pick one.')),
+        cards)),
     h('aside', { class: 'stack' },
       h('div', { class: 'panel stack' },
         h('h3', {}, `Players (${state.players.length})`),
@@ -382,38 +414,124 @@ function renderLobby() {
           const c = p.country && countryOf(p.country);
           return h('li', { class: `${p.id === state.you?.id ? 'me' : ''} ${p.connected ? '' : 'offline'}` },
             h('span', { class: 'pname' }, h('span', { class: 'n' }, p.name), p.isHost ? h('span', { class: 'badge host' }, 'Host') : null),
-            c ? h('span', { class: 'mini-chip', style: `background:${c.color};color:${ink(c.color)}` }, c.short) : h('span', { class: 'small muted' }, 'spectator'));
+            c ? chip(c) : h('span', { class: 'small muted' }, 'observer'));
         })),
         isHost
           ? h('button', { class: 'accent', style: 'width:100%', onclick: () => send({ type: 'start' }) }, 'Start the game')
           : h('p', { class: 'muted small' }, 'Waiting for the host to start…'),
-        h('button', { class: 'ghost', style: 'width:100%', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room'),
-      ),
+        h('button', { class: 'ghost', style: 'width:100%', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room')),
       h('div', { class: 'panel stack' },
         h('h3', {}, 'Game settings'),
         h('label', { class: 'field' }, 'Length', roundsSel),
         h('label', { class: 'field' }, 'Time to decide each round', timerSel),
         h('label', { class: 'field' }, 'Crisis order', orderSel),
         isHost ? null : h('p', { class: 'muted small' }, 'Only the host can change settings.')),
-      h('div', { class: 'panel stack small' },
-        h('h3', {}, 'How to win'),
-        h('p', {}, 'Your score is the average of Prosperity, Supply security, Transparency and Ethics. Countries start in different places, so the winner is whoever improves their score the most.'),
-        h('p', { class: 'muted' }, 'A forced-labor ban only blocks suppliers you can see. Map your supply chain first.')),
-    ),
-  );
+      howJudged()));
+}
+
+function howJudged() {
+  return h('div', { class: 'panel stack small' },
+    h('h3', {}, 'How the winner is decided'),
+    h('p', {}, 'One leader wins on a ', h('b', {}, 'Leadership rating'), ':'),
+    h('ul', { class: 'dlist' },
+      h('li', {}, h('b', {}, 'Short term (40%): '), 'crisis management. Average change in Prosperity and Supply security across every round.'),
+      h('li', {}, h('b', {}, 'Long term (40%): '), 'progress in Transparency, Ethics, supply Resilience and Prosperity, measured as a share of the room each had to improve (so strong and weak starting positions compete fairly).'),
+      h('li', {}, h('b', {}, 'Efficiency (20%): '), 'improvement per unit of policy cost.'),
+      h('li', {}, h('b', {}, 'Secret agenda: '), '+6 if you meet your national objective.')),
+    h('p', { class: 'muted' }, 'Everything is measured as change, so every country can win from where it starts.'));
+}
+
+// ---------- intel briefing (opens each round) ----------
+function maybeShowIntel() {
+  const e = state.event;
+  if (!e) return;
+  const key = `${state.code}:${state.round}`;
+  if (ui.introSeen.has(key) || document.querySelector('.intel-overlay')) return;
+  ui.introSeen.add(key);
+  const lines = [e.text, ...e.bullets];
+  const typed = h('div', { class: 'intel-text' });
+  const close = () => {
+    overlay.classList.add('out');
+    setTimeout(() => overlay.remove(), 250);
+  };
+  const overlay = h('div', { class: 'intel-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Intelligence briefing: ${e.title}` },
+    h('div', { class: 'intel-panel' },
+      h('div', { class: 'intel-head' },
+        h('span', { class: 'classif' }, 'Priority intelligence'),
+        h('span', { class: 'mono muted' }, `Round ${state.round + 1} / ${state.totalRounds} · ${e.category}`)),
+      h('div', { class: 'intel-visual' }, intelMap(e.focus, { highlightIso: [] }),
+        h('div', { class: 'intel-place' }, icon(e.art, 16), ` ${e.place ?? ''}`)),
+      h('h1', { class: 'intel-title' }, e.title),
+      typed,
+      h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: close }, 'Enter the situation room'))));
+  document.body.append(overlay);
+  // Teletype reveal.
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let li = 0;
+  const next = () => {
+    if (li >= lines.length || !overlay.isConnected) return;
+    const p = h('p', { class: li === 0 ? '' : 'bullet' });
+    typed.append(p);
+    const text = lines[li++];
+    if (reduce) {
+      p.textContent = text;
+      return next();
+    }
+    let k = 0;
+    const t = setInterval(() => {
+      k += 3;
+      p.textContent = text.slice(0, k);
+      if (k >= text.length) {
+        clearInterval(t);
+        setTimeout(next, 180);
+      }
+    }, 16);
+  };
+  setTimeout(next, 500);
+}
+
+// ---------- enforcement operations ----------
+function maybeRunOp() {
+  const d = state.myDecision;
+  if (!d || ui.opOpen) return;
+  const op = d.ops?.find((x) => x.score == null);
+  if (!op) return;
+  ui.opOpen = true;
+  const chainName = chainMeta(op.chain)?.name ?? '';
+  const start = () => {
+    const el = (op.kind === 'customs' ? customsOp : ownershipOp)({
+      chain: op.chain, chainName,
+      onDone: (score) => {
+        ui.opOpen = false;
+        send({ type: 'op', index: op.i, score });
+      },
+    });
+    document.body.append(el);
+  };
+  // A short hand-off card so the operation doesn't ambush the player.
+  const def = actionDef(d.actions[op.i].type);
+  const card = h('div', { class: 'op-overlay' },
+    h('div', { class: 'op-panel narrow' },
+      h('div', { class: 'eyebrow' }, icon(op.kind === 'customs' ? 'doc' : 'network', 14), ` Operation required · ${def.label}`),
+      h('h2', {}, op.kind === 'customs' ? 'Customs document check' : 'Beneficial-ownership trace'),
+      h('p', {}, op.kind === 'customs'
+        ? `Your ban is only as strong as its enforcement. Inspect three ${chainName} shipments and flag falsified fields. Every miss lets banned goods leak through.`
+        : `Map the ${chainName} supply chain by tracing who really owns a supplier, through holding companies and nominees. A clean trace maps the chain to the mine.`),
+      h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => { card.remove(); start(); } }, 'Begin operation'))));
+  document.body.append(card);
 }
 
 // ---------- shared game pieces ----------
-function eventCard(compact = false) {
+function intelCard() {
   const e = state.event;
   if (!e) return null;
-  return h('article', { class: `event-card${compact ? ' compact' : ''}`, key: e.id },
-    eventArt(e.art, e.icon),
-    h('div', { class: 'event-body' },
+  return h('article', { class: 'panel intel-card' },
+    h('div', { class: 'intel-card-map' }, intelMap(e.focus, { zoom: 2.4 }), h('div', { class: 'intel-place' }, icon(e.art, 14), ` ${e.place ?? ''}`)),
+    h('div', { class: 'intel-card-body' },
       h('div', { class: 'row' }, h('span', { class: 'badge cat' }, e.category), h('span', { class: 'small muted' }, `Round ${state.round + 1} of ${state.totalRounds}`)),
-      h('h2', { class: 'event-title' }, e.title),
-      compact ? null : h('p', {}, e.text),
-      compact ? null : h('ul', { class: 'event-bullets' }, e.bullets.map((b) => h('li', {}, b)))));
+      h('h2', {}, e.title),
+      h('p', { class: 'small' }, e.text),
+      h('ul', { class: 'event-bullets' }, e.bullets.map((b) => h('li', {}, b)))));
 }
 
 function kpiRow(c, before) {
@@ -441,66 +559,107 @@ function chainTabs(onPick) {
       return h('button', {
         role: 'tab', 'aria-selected': String(ui.chain === ch.id), class: `chain-tab${ui.chain === ch.id ? ' on' : ''}`,
         onclick: () => { ui.chain = ch.id; onPick(); },
-      }, h('span', { class: 'ct-icon' }, ch.icon), h('span', {}, ch.name), h('span', { class: `ct-sec ${sec < 45 ? 'bad' : sec < 65 ? 'mid' : 'ok'}` }, `${Math.round(sec)}`));
+      }, icon(ch.id, 16), h('span', {}, ch.name), h('span', { class: `ct-sec ${sec < 45 ? 'bad' : sec < 65 ? 'mid' : 'ok'}` }, `${Math.round(sec)}`));
     }));
 }
 
 function supplyPanel(statusBefore) {
-  const box = h('div', { class: 'supply-box' });
+  const box = h('div', { class: 'supply-box stack' });
   const draw = () => {
     const v = viewFor();
     const ch = chainMeta(ui.chain);
     const info = v.chains[ui.chain];
-    const tabs = chainTabs(draw);
     const spectatorPicker = myCountry() ? null : h('label', { class: 'field inline' }, 'View as',
       h('select', { onchange: (e) => { ui.viewAs = e.target.value; draw(); } },
         state.countries.map((c) => h('option', { value: c.id, selected: c.id === ui.viewAs }, c.name))));
-    box.replaceChildren(
-      h('div', { class: 'spread' }, tabs, spectatorPicker),
+    const toggle = h('div', { class: 'seg' },
+      ['map', 'tiers'].map((k) => h('button', { class: ui.supplyView === k ? 'on' : '', onclick: () => { ui.supplyView = k; draw(); } }, k === 'map' ? 'Map' : 'Supplier tiers')));
+    fill(box,      h('div', { class: 'spread' }, chainTabs(draw), h('div', { class: 'row' }, spectatorPicker, toggle)),
       h('div', { class: 'supply-facts' },
-        fact('Security', `${Math.round(info.security)}`),
+        fact('Supply security', `${Math.round(info.security)}`),
         fact('Bottleneck supply', `${Math.round(info.bottleneck * 100)}%`),
         fact('Top foreign dependence', `${Math.round(info.concentration * 100)}%`),
         fact('Tiers mapped', ['Tier 1 only', 'Down to tier 2', 'Down to the mine'][info.depth]),
         info.stockpile ? fact('Stockpile', `${info.stockpile} rounds left`) : null),
-      h('div', { class: 'map-wrap' }, renderMap({ view: v, chain: ui.chain, countries: state.countries, regions: state.static.regions, chainMeta: ch, riskHigh: state.static.riskHigh, statusBefore })),
-      mapLegend(),
-      h('h3', { class: 'tier-title' }, `Supplier tiers · ${ch.name}`),
-      renderTiers({ view: v, chain: ui.chain, countries: state.countries, chainMeta: ch, tierLabels: state.static.tierLabels, riskHigh: state.static.riskHigh }),
-    );
+      ui.supplyView === 'map'
+        ? h('div', { class: 'map-wrap' }, renderMap({ view: v, chain: ui.chain, countries: state.countries, regions: state.static.regions, chainMeta: ch, riskHigh: state.static.riskHigh, statusBefore }))
+        : renderTiers({ view: v, chain: ui.chain, countries: state.countries, chainMeta: ch, tierLabels: state.static.tierLabels, riskHigh: state.static.riskHigh }),
+      ui.supplyView === 'map' ? mapLegend() : null);
   };
   draw();
-  return h('section', { class: 'panel stack' }, box);
+  return h('section', { class: 'panel' }, box);
 }
 const fact = (k, v) => h('div', { class: 'fact' }, h('span', {}, k), h('b', {}, v));
 
-function countryStatusList() {
-  return h('ul', { class: 'status-list' }, state.countries.map((c) => {
+/** Every country and its leader: humans show lock state; virtual leaders "deliberate". */
+function leaderRoster() {
+  return h('ul', { class: 'roster' }, state.countries.map((c) => {
     const isMine = c.id === myCountry();
-    const label = c.control === 'human' ? (isMine ? 'Your team' : c.players.map((p) => p.name).join(', ')) : c.leader?.ready ? `Computer · ${c.leader.name} profile` : 'Computer · generic';
+    const human = c.control === 'human';
+    let status;
+    if (state.phase === 'decide') {
+      status = human
+        ? h('span', { class: `lock ${c.locked ? 'done' : ''}` }, c.locked ? 'Ready' : 'Deciding')
+        : h('span', { class: 'lock sim' }, h('i', { class: 'dots' }, h('b', {}), h('b', {}), h('b', {})), 'Simulating');
+    } else status = h('span', { class: 'mono' }, state.world.metrics[c.id].score.toFixed(1));
     return h('li', { class: isMine ? 'me' : '' },
-      h('span', { class: 'cc-dot', style: `--cc:${c.color}` }),
-      h('span', { class: 'sl-name' }, h('b', {}, c.short), h('span', { class: 'small muted' }, label)),
-      state.phase === 'decide'
-        ? c.control === 'human'
-          ? h('span', { class: `lock ${c.locked ? 'done' : ''}` }, c.locked ? '✓ Ready' : '… Deciding')
-          : h('span', { class: 'lock ai' }, 'Auto')
-        : h('span', { class: 'mono' }, state.world.metrics[c.id].score.toFixed(1)));
+      avatar(c, c.leader?.name, 'sm'),
+      h('button', { class: 'linkish', onclick: () => briefing(c.id), title: 'Open briefing' },
+        h('b', {}, c.leader?.name ?? c.name),
+        h('span', { class: 'small muted' }, `${c.short} · ${human ? (isMine ? 'your cabinet' : c.players.map((p) => p.name).join(', ')) : c.leader?.ready ? 'virtual · profile persona' : 'virtual · generic'}`)),
+      status);
   }));
 }
 
 function policiesInForce(c) {
   const w = state.world;
   const items = [];
-  for (const [d, t] of Object.entries(w.tariffs[c] ?? {})) items.push(`🧱 ${t}% tariff on ${countryOf(d).short}`);
-  for (const x of w.controls[c] ?? []) items.push(`⛔ ${chainMeta(x.chain).name} export controls → ${x.target === 'ALL' ? 'non-club' : countryOf(x.target).short}`);
-  for (const k of w.bans[c] ?? []) items.push(`🚫 Forced-labor ban: ${k === 'all' ? 'all chains' : chainMeta(k).name}`);
-  if (w.laws[c]) items.push('📜 Due-diligence law in force');
-  if (w.club.includes(c)) items.push(`🌐 Minerals club (${w.club.map((m) => countryOf(m).short).join(', ')})`);
-  for (const [k, n] of Object.entries(w.stockpile[c] ?? {})) items.push(`📦 ${chainMeta(k).name} stockpile (${n})`);
-  for (const [d, t] of Object.entries(w.tariffs)) if (t[c]) items.push(`⚠ ${countryOf(d).short} charges you ${t[c]}%`);
-  for (const [d, list] of Object.entries(w.controls)) for (const x of list) if (x.target === c || (x.target === 'ALL' && !(w.club.includes(c) && w.club.includes(d)))) items.push(`⚠ ${countryOf(d).short} controls ${chainMeta(x.chain).name} exports to you`);
-  return items.length ? h('ul', { class: 'in-force' }, items.map((t) => h('li', {}, t))) : h('p', { class: 'muted small' }, 'No policies in force yet.');
+  for (const [d, t] of Object.entries(w.tariffs[c] ?? {})) items.push(['tariff', `${t}% tariff on ${countryOf(d).short}`]);
+  for (const x of w.controls[c] ?? []) items.push(['exportControl', `${chainMeta(x.chain).name} export controls → ${x.target === 'ALL' ? 'non-club' : countryOf(x.target).short}`]);
+  for (const k of w.bans[c] ?? []) {
+    const leak = w.leak?.[c]?.[k];
+    items.push(['forcedLaborBan', `Forced-labor ban: ${k === 'all' ? 'all chains' : chainMeta(k).name}${leak ? ` (${Math.round(leak * 100)}% leaking)` : ''}`]);
+  }
+  if (w.laws[c]) items.push(['dueDiligence', 'Due-diligence law in force']);
+  if (w.club.includes(c)) items.push(['joinClub', `Minerals club (${w.club.map((m) => countryOf(m).short).join(', ')})`]);
+  for (const [k, n] of Object.entries(w.stockpile[c] ?? {})) items.push(['stockpile', `${chainMeta(k).name} stockpile (${n})`]);
+  for (const [d, t] of Object.entries(w.tariffs)) if (t[c]) items.push(['warn', `${countryOf(d).short} charges you ${t[c]}%`]);
+  for (const [d, list] of Object.entries(w.controls)) for (const x of list) if (x.target === c || (x.target === 'ALL' && !(w.club.includes(c) && w.club.includes(d)))) items.push(['warn', `${countryOf(d).short} controls ${chainMeta(x.chain).name} exports to you`]);
+  return items.length
+    ? h('ul', { class: 'in-force' }, items.map(([ic, t]) => h('li', { class: ic === 'warn' ? 'warn' : '' }, icon(ic, 14), t)))
+    : h('p', { class: 'muted small' }, 'No policies in force yet.');
+}
+
+// ---------- game theory panel ----------
+function matrixPanel() {
+  const m = state.matrix;
+  if (!m) return null;
+  const me = countryOf(myCountry());
+  const rv = countryOf(m.rival);
+  const isNash = (i, j) => m.nash.some(([a, b]) => a === i && b === j);
+  const cell = (i, j) => {
+    const v = m.cells[i][j];
+    return h('td', { class: `mx-cell${isNash(i, j) ? ' nash' : ''}${m.best[0] === i && m.best[1] === j ? ' best' : ''}` },
+      h('span', { class: `mx-you ${v.you >= 0 ? 'pos' : 'neg'}` }, fmt(v.you)),
+      h('span', { class: `mx-them ${v.them >= 0 ? 'pos' : 'neg'}` }, fmt(v.them)),
+      isNash(i, j) ? h('span', { class: 'mx-tag' }, 'Nash') : null);
+  };
+  return h('section', { class: 'panel stack matrix-panel' },
+    h('div', { class: 'spread' },
+      h('div', {}, h('div', { class: 'eyebrow' }, icon('matrix', 14), ' Strategic analysis'), h('h3', {}, `Your standoff with ${rv.name}`)),
+      h('span', { class: 'badge cat' }, m.kind)),
+    h('table', { class: 'matrix' },
+      h('thead', {}, h('tr', {}, h('th', {}, h('span', { class: 'mx-axis' }, `${me.short} ↓  ${rv.short} →`)),
+        h('th', {}, 'Escalate', h('div', { class: 'small muted' }, m.moves.them[0])),
+        h('th', {}, 'Cooperate', h('div', { class: 'small muted' }, m.moves.them[1])))),
+      h('tbody', {},
+        h('tr', {}, h('th', {}, 'Escalate', h('div', { class: 'small muted' }, m.moves.you[0])), cell(0, 0), cell(0, 1)),
+        h('tr', {}, h('th', {}, 'Cooperate', h('div', { class: 'small muted' }, m.moves.you[1])), cell(1, 0), cell(1, 1)))),
+    h('div', { class: 'mx-legend small' },
+      h('span', {}, h('i', { class: 'sw you' }), `${me.short} score change`), h('span', {}, h('i', { class: 'sw them' }), `${rv.short} score change`),
+      h('span', {}, h('i', { class: 'sw nash' }), 'Nash equilibrium'), h('span', {}, h('i', { class: 'sw best' }), 'Best joint outcome')),
+    h('p', { class: 'small' }, m.advice),
+    h('p', { class: 'small muted' }, 'Payoffs: simulated change in overall score two rounds ahead, other countries holding course. Retaliation and trust carry over into later rounds.'));
 }
 
 // ---------- decide ----------
@@ -508,20 +667,20 @@ function renderDecide() {
   const c = myCountry();
   const timer = state.deadline ? h('div', { class: 'timer', id: 'timer' }, '') : null;
   queueMicrotask(tickTimer);
-  const top = h('div', { class: 'decide-top' },
-    eventCard(),
-    h('div', { class: 'panel stack' },
-      h('div', { class: 'spread' }, h('h3', {}, c ? `${countryOf(c).name} today` : 'World leaders'), timer),
-      c ? kpiRow(c, null) : countryStatusList(),
-      c ? h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)) : null));
-
   return h('div', { class: 'stack' },
-    top,
+    h('div', { class: 'decide-top' },
+      intelCard(),
+      h('div', { class: 'panel stack' },
+        h('div', { class: 'spread' }, h('h3', {}, c ? `${countryOf(c).name} · scorecard` : 'World leaders'), timer),
+        c ? kpiRow(c, null) : leaderRoster(),
+        c && state.myAgenda ? h('div', { class: 'agenda-strip' }, icon('target', 15), h('span', {}, h('b', {}, 'Secret agenda: '), state.myAgenda.text), h('span', { class: `badge ${state.myAgenda.met ? '' : 'pending'}` }, state.myAgenda.met ? 'On track' : 'Not yet')) : null,
+        c ? h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)) : null)),
+    c ? policyDesk(c) : h('div', { class: 'panel' }, h('p', {}, 'You’re observing. Pick a country in the lobby next game, or follow along here.')),
     h('div', { class: 'grid-2' },
       supplyPanel(null),
       h('aside', { class: 'stack' },
-        c ? policyDesk(c) : h('div', { class: 'panel' }, h('p', {}, 'You’re spectating. Pick a country in the lobby next game, or follow along here.')),
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Countries'), countryStatusList()),
+        c ? matrixPanel() : null,
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leaders'), leaderRoster()),
         state.you?.isHost ? h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'resolve' }) }, 'Resolve the round now (host)') : null)));
 }
 
@@ -530,8 +689,7 @@ function defaultParams(def, c) {
   const others = state.countries.filter((x) => x.id !== c);
   const lowest = [...others].sort((x, y) => (state.world.trust[c][x.id] ?? 50) - (state.world.trust[c][y.id] ?? 50))[0];
   for (const p of def.params) {
-    if (p === 'target') a.target = lowest.id;
-    if (p === 'targetOrAll') a.target = lowest.id;
+    if (p === 'target' || p === 'targetOrAll') a.target = state.matrix?.rival ?? lowest.id;
     if (p === 'chain' || p === 'chainOrAll') a.chain = ui.chain;
     if (p === 'stage') a.stage = 0;
   }
@@ -539,12 +697,12 @@ function defaultParams(def, c) {
 }
 
 function paramControls(a, c, onChange) {
-  const def = state.static.actions.find((x) => x.id === a.type);
+  const def = actionDef(a.type);
   const sel = (label, value, options, key, num = false) => h('label', { class: 'field inline' }, label,
     h('select', { onchange: (e) => { a[key] = num ? Number(e.target.value) : e.target.value; onChange(); } },
       options.map(([v, t]) => h('option', { value: v, selected: String(v) === String(value) }, t))));
   const others = state.countries.filter((x) => x.id !== c).map((x) => [x.id, x.name]);
-  const chains = state.static.chains.map((x) => [x.id, `${x.icon} ${x.name}`]);
+  const chains = state.static.chains.map((x) => [x.id, x.name]);
   return def.params.map((p) => {
     if (p === 'target') return sel('Country', a.target, others, 'target');
     if (p === 'targetOrAll') return sel('Against', a.target, [...others, ['ALL', 'Everyone outside the club']], 'target');
@@ -555,68 +713,159 @@ function paramControls(a, c, onChange) {
   });
 }
 
+const OP_OF = { forcedLaborBan: 'Customs check', audit: 'Ownership trace', dueDiligence: 'Ownership trace' };
+
 function policyDesk(c) {
   const key = `${state.code}:${state.round}:${c}`;
-  if (draft.key !== key) draft = { key, slots: [] };
+  if (draft.key !== key) {
+    draft = { key, slots: [] };
+    ui.preview = null;
+  }
   const locked = state.myDecision;
   const slots = locked ? locked.actions : draft.slots;
   const max = state.actionsPerRound;
-  const box = h('div', { class: 'panel stack policy-desk' });
+  const box = h('section', { class: 'panel policy-desk' });
+  const previewBox = h('div', { class: 'preview-box' });
 
-  const redraw = () => box.replaceChildren(...deskContent());
+  const requestPreview = () => {
+    clearTimeout(previewTimer);
+    if (!draft.slots.length) {
+      ui.preview = null;
+      paintPreview();
+      return;
+    }
+    const k = `${key}:${JSON.stringify(draft.slots)}`;
+    ui.previewKey = k;
+    previewBox.classList.add('loading');
+    previewTimer = setTimeout(() => send({ type: 'preview', key: k, actions: draft.slots }), 250);
+  };
+  const paintPreview = () => {
+    previewBox.classList.remove('loading');
+    const p = ui.preview;
+    if (!p || locked) {
+      fill(previewBox, h('div', { class: 'muted small' }, locked ? 'Policies locked in.' : 'Add a policy to see its projected impact.'));
+      return;
+    }
+    const maxAbs = Math.max(4, ...['prosperity', 'security', 'transparency', 'ethics'].flatMap((m) => [Math.abs(p.deltas[m]), Math.abs(p.later[m])]));
+    const row = (m) => h('div', { class: 'pv-row' },
+      h('span', { class: 'pv-l' }, METRIC_LABELS[m]),
+      h('span', { class: 'pv-bar' }, h('i', { class: 'pv-mid' }),
+        h('span', { class: `pv-fill ${p.deltas[m] >= 0 ? 'pos' : 'neg'}`, style: barStyle(p.deltas[m], maxAbs) }),
+        h('span', { class: 'pv-later', style: `left:${50 + (p.later[m] / maxAbs) * 50}%`, title: 'Next round' })),
+      h('span', { class: `pv-v mono ${p.deltas[m] >= 0 ? 'pos' : 'neg'}` }, fmt(p.deltas[m])));
+    const trust = Object.entries(p.trust ?? {});
+    fill(previewBox,      h('div', { class: 'spread' }, h('b', {}, 'Projected impact'), h('span', { class: 'small muted' }, 'this round · ', h('i', { class: 'pv-later-key' }), ' next round')),
+      ...['prosperity', 'security', 'transparency', 'ethics'].map(row),
+      h('div', { class: 'spread pv-total' }, h('span', {}, 'Overall score'), h('b', { class: `mono ${p.deltas.score >= 0 ? 'pos' : 'neg'}` }, fmt(p.deltas.score))),
+      trust.length ? h('div', { class: 'small' }, 'Trust: ', trust.map(([d, v]) => h('span', { class: `chip ${v >= 0 ? 'good' : 'bad'}` }, `${countryOf(d).short} ${fmt(v, 0)}`))) : null,
+      ...(p.notes ?? []).map((n) => h('div', { class: 'small muted' }, n)),
+      h('div', { class: 'small muted' }, 'Simulated by the host against the current world, other countries holding course. Operations assumed competent.'));
+  };
+  ui.repaintPreview = paintPreview;
+
+  const redraw = () => fill(box, ...deskContent());
   const deskContent = () => {
     const slotEls = Array.from({ length: max }, (_, i) => {
       const a = slots[i];
-      if (!a) return h('div', { class: 'slot empty' }, h('span', { class: 'slot-n' }, i + 1), 'Pick a policy below');
-      const def = state.static.actions.find((x) => x.id === a.type);
+      if (!a) return h('div', { class: 'slot empty' }, h('span', { class: 'slot-n' }, i + 1), 'Select a policy card');
+      const def = actionDef(a.type);
+      const op = locked?.ops?.find((x) => x.i === i);
       return h('div', { class: 'slot' },
         h('div', { class: 'spread' },
-          h('span', { class: 'slot-title' }, h('span', { class: 'slot-n' }, i + 1), `${def.icon} ${def.label}`),
-          locked ? null : h('button', { class: 'link', onclick: () => { draft.slots.splice(i, 1); redraw(); } }, 'Remove')),
-        locked ? null : h('div', { class: 'slot-params' }, paramControls(a, c, redraw)),
-        def.cost ? h('div', { class: 'small muted' }, `Cost: −${def.cost} Prosperity`) : null);
+          h('span', { class: 'slot-title' }, h('span', { class: 'slot-n' }, i + 1), icon(a.type, 16), def.label),
+          locked ? null : h('button', { class: 'link', onclick: () => { draft.slots.splice(i, 1); redraw(); requestPreview(); } }, 'Remove')),
+        locked ? h('div', { class: 'small muted' }, describe(a)) : h('div', { class: 'slot-params' }, paramControls(a, c, () => { redraw(); requestPreview(); })),
+        h('div', { class: 'row small muted' },
+          def.cost ? h('span', {}, `Cost −${def.cost} Prosperity`) : h('span', {}, 'No direct cost'),
+          OP_OF[a.type] ? h('span', { class: 'op-badge' }, icon(OP_OF[a.type] === 'Customs check' ? 'doc' : 'network', 12), op ? (op.score == null ? ` ${OP_OF[a.type]} pending` : ` ${OP_OF[a.type]} ${Math.round(op.score * 100)}%`) : ` Triggers ${OP_OF[a.type].toLowerCase()}`) : null));
     });
-    const groups = [...new Set(state.static.actions.map((x) => x.group))];
-    const menu = locked ? null : h('div', { class: 'action-menu' }, groups.map((g) => h('div', { class: 'action-group' },
-      h('div', { class: 'ag-title' }, g),
-      state.static.actions.filter((x) => x.group === g).map((def) => {
+    const groups = ['All', ...new Set(state.static.actions.map((x) => x.group))];
+    const hand = locked ? null : h('div', { class: 'hand-wrap' },
+      h('div', { class: 'seg' }, groups.map((g) => h('button', { class: ui.group === g ? 'on' : '', onclick: () => { ui.group = g; redraw(); } }, g))),
+      h('div', { class: 'hand' }, state.static.actions.filter((x) => ui.group === 'All' || x.group === ui.group).map((def) => {
         const chosen = draft.slots.filter((x) => x.type === def.id).length;
         const full = draft.slots.length >= max;
-        const btn = h('button', {
-          class: `action-card${chosen ? ' chosen' : ''}`, disabled: full && !chosen,
+        return h('button', {
+          class: `pcard${chosen ? ' chosen' : ''}`, disabled: full && !chosen, 'data-group': def.group,
           onclick: () => {
-            if (draft.slots.length >= max) return;
+            if (draft.slots.length >= max || (chosen && def.id !== 'invest')) return;
             draft.slots.push(defaultParams(def, c));
             redraw();
+            requestPreview();
           },
-        }, h('span', { class: 'ac-icon' }, def.icon), h('span', { class: 'ac-text' }, h('b', {}, def.label), h('span', {}, def.blurb)),
-        def.cost ? h('span', { class: 'ac-cost' }, `−${def.cost}`) : null);
-        return btn;
-      }))));
+        },
+        h('div', { class: 'pc-top' }, h('span', { class: 'pc-ico' }, icon(def.id, 20)), h('span', { class: 'pc-group' }, def.group), def.cost ? h('span', { class: 'pc-cost mono' }, `−${def.cost}`) : null),
+        h('b', { class: 'pc-name' }, def.label),
+        h('span', { class: 'pc-blurb' }, def.blurb),
+        OP_OF[def.id] ? h('span', { class: 'op-badge' }, icon(OP_OF[def.id] === 'Customs check' ? 'doc' : 'network', 12), ` ${OP_OF[def.id]}`) : null);
+      })));
+    const pendingOp = locked?.ops?.find((x) => x.score == null);
     return [
-      h('div', { class: 'spread' }, h('h2', {}, 'Your policies'), h('span', { class: 'small muted' }, `${max} per round`)),
-      ...slotEls,
-      locked
-        ? h('div', { class: 'locked-box' }, h('b', {}, `✓ Locked in by ${locked.lockedBy}`), h('button', { class: 'link', onclick: () => { draft.slots = locked.actions.map((x) => ({ ...x })); send({ type: 'unsubmit' }); } }, 'Change'))
-        : h('button', { class: 'primary', style: 'width:100%', disabled: draft.slots.length < max, onclick: () => send({ type: 'submit', actions: draft.slots }) },
-            draft.slots.length < max ? `Choose ${max - draft.slots.length} more` : 'Enact these policies'),
-      menu,
+      h('div', { class: 'desk-grid' },
+        h('div', { class: 'stack' },
+          h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'Cabinet agenda'), h('h2', {}, 'Your policies this round')), h('span', { class: 'small muted' }, `${max} per round`)),
+          ...slotEls,
+          locked
+            ? h('div', { class: 'locked-box' },
+                h('b', {}, pendingOp ? 'Operation pending' : `Locked in by ${locked.lockedBy}`),
+                pendingOp
+                  ? h('button', { class: 'primary', onclick: () => { ui.opOpen = false; maybeRunOp(); } }, 'Run operation')
+                  : h('button', { class: 'link', onclick: () => { draft.slots = locked.actions.map((x) => ({ ...x })); send({ type: 'unsubmit' }); } }, 'Change'))
+            : h('button', { class: 'primary', style: 'width:100%', disabled: draft.slots.length < max, onclick: () => send({ type: 'submit', actions: draft.slots }) },
+                draft.slots.length < max ? `Choose ${max - draft.slots.length} more` : 'Enact these policies')),
+        previewBox),
+      hand,
     ];
   };
   redraw();
+  paintPreview();
+  if (draft.slots.length && !ui.preview && !locked) requestPreview();
   return box;
+}
+
+const barStyle = (v, max) => {
+  const w = Math.min(50, (Math.abs(v) / max) * 50);
+  return v >= 0 ? `left:50%;width:${w}%` : `left:${50 - w}%;width:${w}%`;
+};
+
+function describe(a) {
+  const def = actionDef(a.type);
+  const parts = [];
+  if (a.chain) parts.push(a.chain === 'all' ? 'all chains' : chainMeta(a.chain).name);
+  if (a.stage != null) parts.push(chainMeta(a.chain).stages[a.stage]);
+  if (a.target) parts.push(a.target === 'ALL' ? 'everyone outside the club' : countryOf(a.target).name);
+  return parts.length ? parts.join(' · ') : def.blurb;
 }
 
 function tickTimer() {
   const el = document.getElementById('timer');
   if (!el || !state?.deadline) return;
   const left = Math.max(0, Math.ceil((state.deadline - (Date.now() + clockOffset)) / 1000));
-  el.textContent = `⏱ ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  fill(el, icon('clock', 15), ` ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
   el.classList.toggle('low', left <= 15);
 }
 setInterval(tickTimer, 250);
 
 // ---------- resolve ----------
+function deliberationCard(d) {
+  const c = countryOf(d.country);
+  return h('div', { class: 'delib', style: `--cc:${c.color}` },
+    h('div', { class: 'delib-head' }, avatar(c, d.leader, 'sm'),
+      h('div', { class: 'grow' }, h('b', {}, d.leader), h('div', { class: 'small muted' }, `${c.name} · ${d.persona === 'profile' ? d.personaLabel : 'generic strategy (profile pending)'}`)),
+      h('span', { class: 'badge cat' }, icon('dice', 12), ` ${d.sims} futures`)),
+    h('div', { class: 'delib-opts' }, d.options.map((o, i) => h('div', { class: `dopt${i === d.choice ? ' chosen' : ''}` },
+      h('span', { class: 'dopt-text' }, o.text.join(' + ')),
+      h('span', { class: 'dopt-track' }, h('span', { class: 'dopt-fill', style: `width:${Math.max(2, o.p * 100).toFixed(1)}%` })),
+      h('span', { class: 'mono small' }, `${Math.round(o.p * 100)}%`),
+      withTip(h('span', { class: `mono small ${o.eu >= 0 ? 'pos' : 'neg'}` }, fmt(o.eu)), () => [
+        h('strong', {}, o.text.join(' + ')),
+        h('div', {}, 'Average effect vs. holding course, across simulated futures:'),
+        ...['prosperity', 'security', 'transparency', 'ethics'].map((m) => h('div', { class: 'tip-row' }, h('span', {}, METRIC_LABELS[m]), h('b', {}, fmt(o.d[m])))),
+        h('div', { class: 'tip-muted' }, 'Payoff = persona-weighted effect plus the persona’s leanings.'),
+      ])))),
+    h('div', { class: 'small muted' }, 'Bars: chance of choosing each plan. Number: persona-weighted payoff.'));
+}
+
 function renderResolve() {
   const r = state.report;
   const c = myCountry();
@@ -628,97 +877,126 @@ function renderResolve() {
   for (const cc of state.countries) {
     const items = r.headlines.filter((hl) => hl.country === cc.id);
     const ctrl = r.control[cc.id];
-    feed.append(h('li', { class: `feed-item${cc.id === c ? ' me' : ''}`, style: `animation-delay:${0.15 * i++}s;--cc:${cc.color}` },
-      h('div', { class: 'feed-head' }, h('span', { class: 'cc-dot' }), h('b', {}, cc.name),
-        h('span', { class: 'small muted' }, ctrl === 'human' ? 'players' : ctrl === 'idle' ? 'did not decide in time' : 'computer')),
-      items.length ? h('ul', {}, items.map((hl) => h('li', {}, hl.text, hl.note ? h('span', { class: 'small muted' }, ` (${hl.note})`) : null))) : h('div', { class: 'small muted' }, 'No new policy.')));
+    feed.append(h('li', { class: `feed-item${cc.id === c ? ' me' : ''}`, style: `animation-delay:${0.12 * i++}s;--cc:${cc.color}` },
+      h('div', { class: 'feed-head' }, avatar(cc, cc.leader?.name, 'xs'), h('b', {}, cc.name),
+        h('span', { class: 'small muted' }, ctrl === 'human' ? 'players' : ctrl === 'idle' ? 'did not decide in time' : 'virtual leader')),
+      items.length ? h('ul', {}, items.map((hl) => h('li', {}, icon(hl.type, 14), ` ${hl.text}`, hl.note ? h('span', { class: 'small muted' }, ` · ${hl.note}`) : null))) : h('div', { class: 'small muted' }, 'No new policy.')));
   }
 
   const profile = r.profileMoves.map((pm) => h('div', { class: 'panel profile-move' },
-    h('div', { class: 'small muted' }, `Computer-run, drawn from the ${pm.leader} leadership profile`),
-    h('h3', { class: 'pm-title' }, `${pm.leader}: “${pm.text}”`),
-    h('div', { class: 'row' }, h('span', { class: 'badge cat' }, pm.pattern), h('span', { class: 'small muted' }, `Profile scenario: ${pm.scenario}`)),
+    h('div', { class: 'eyebrow' }, icon('person', 14), ` Profile-driven move · ${pm.leader}`),
+    h('h3', { class: 'pm-title' }, pm.text),
+    h('div', { class: 'row' }, h('span', { class: 'badge cat' }, pm.pattern), h('span', { class: 'small muted' }, `Profile scenario: ${pm.scenario}. Drawn from the profile’s odds at today’s pressures.`)),
     oddsBars(pm.odds, pm.choice),
     h('div', { class: 'small muted' }, pm.options.map((o, k) => `${'ABCD'[k]}: ${o.text}`).join(' · '))));
 
-  const adj = r.adjustments.filter((a) => !a.reason.endsWith('(cost)'));
-  const table = standingsTable(r.before);
+  const ops = c && r.opResults?.[c]?.length
+    ? h('div', { class: 'panel stack' }, h('h3', {}, 'Your operations'),
+        r.opResults[c].map((o) => h('div', { class: 'op-line' }, icon(o.kind === 'customs' ? 'doc' : 'network', 16),
+          h('span', { class: 'grow' }, `${o.kind === 'customs' ? 'Customs document check' : 'Beneficial-ownership trace'} · ${chainMeta(o.chain).name}`),
+          h('b', { class: 'mono' }, o.missed ? 'not run (25%)' : `${Math.round(o.score * 100)}%`))))
+    : null;
 
+  const adj = r.adjustments.filter((a) => !a.reason.endsWith('(cost)'));
   return h('div', { class: 'stack' },
     h('div', { class: 'panel resolve-head' },
-      h('div', {}, h('div', { class: 'small muted' }, `Round ${state.round + 1} of ${state.totalRounds} · results`), h('h1', {}, `${e.icon} ${e.title}`)),
+      h('div', {}, h('div', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('h1', {}, e.title)),
       state.you?.isHost
         ? h('button', { class: 'accent', onclick: () => send({ type: 'next' }) }, last ? 'See final results →' : 'Next crisis →')
         : h('span', { class: 'muted small' }, 'Waiting for the host to continue…')),
     c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null,
     h('div', { class: 'grid-2' },
       h('section', { class: 'stack' },
-        ...profile,
         h('div', { class: 'panel stack' }, h('h3', {}, 'What every country did'), feed),
+        r.deliberations?.length ? h('div', { class: 'panel stack' },
+          h('div', {}, h('div', { class: 'eyebrow' }, icon('dice', 14), ' Inside the virtual leaders’ heads'), h('h3', {}, 'Monte Carlo deliberations')),
+          h('p', { class: 'small muted' }, 'Each virtual leader simulated its shortlisted plans across many futures (rivals’ likely moves, tit-for-tat retaliation, enforcement luck), then chose with odds rising with the payoff its persona expects.'),
+          h('div', { class: 'delib-grid' }, r.deliberations.map(deliberationCard))) : null,
+        ...profile,
         adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout from the crisis'),
           h('ul', { class: 'fallout' }, adj.map((a) => h('li', { class: a.delta < 0 ? 'down' : 'up' },
-            h('span', { class: 'mini-chip', style: `background:${countryOf(a.country).color};color:${ink(countryOf(a.country).color)}` }, countryOf(a.country).short),
-            ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${a.delta > 0 ? '+' : ''}${a.delta}`)))) : null,
+            chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : null,
         supplyPanel(r.statusBefore)),
-      h('aside', { class: 'stack' }, h('div', { class: 'panel stack' }, h('h3', {}, 'Standings'), table))));
+      h('aside', { class: 'stack' },
+        ops,
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true)))));
 }
 
-function standingsTable(before) {
-  const start = state.world.history[0].metrics;
-  const now = state.world.metrics;
-  const rows = state.countries.map((c) => ({
-    c, score: now[c.id].score, total: now[c.id].score - start[c.id].score, round: before ? now[c.id].score - before[c.id].score : 0,
-  })).sort((a, b) => b.total - a.total);
-  const fmt = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+/** Provisional (or final) Leadership ratings, computed from the public history. */
+function currentRatings() {
+  if (state.final?.ratings) return state.final.ratings;
+  return leadershipRatings({ history: state.world.history, spent: state.world.spent ?? {} }, {});
+}
+
+function ratingTable(compact) {
+  const rows = currentRatings();
+  const max = Math.max(1, ...rows.map((r) => Math.abs(r.total)));
   return h('table', { class: 'standings' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Country'), h('th', { class: 'num' }, 'Score'), before ? h('th', { class: 'num' }, 'Round') : null, h('th', { class: 'num' }, 'Since start'))),
-    h('tbody', {}, rows.map((x) => h('tr', { class: x.c.id === myCountry() ? 'me' : '' },
-      h('td', {}, h('span', { class: 'cc-dot', style: `--cc:${x.c.color}` }), ` ${x.c.short}`, x.c.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · cpu')),
-      h('td', { class: 'num' }, x.score.toFixed(1)),
-      before ? h('td', { class: `num ${x.round > 0 ? 'pos' : x.round < 0 ? 'neg' : ''}` }, fmt(x.round)) : null,
-      h('td', { class: `num ${x.total > 0 ? 'pos' : x.total < 0 ? 'neg' : ''}` }, fmt(x.total))))));
+    h('thead', {}, h('tr', {}, h('th', {}, 'Leader'), compact ? null : h('th', { class: 'num' }, 'Short'), compact ? null : h('th', { class: 'num' }, 'Long'), compact ? null : h('th', { class: 'num' }, 'Effic.'), compact ? null : h('th', { class: 'num' }, 'Agenda'), h('th', { class: 'num' }, 'Rating'))),
+    h('tbody', {}, rows.map((x, k) => {
+      const cc = countryOf(x.country);
+      return h('tr', { class: x.country === myCountry() ? 'me' : '' },
+        h('td', {}, h('span', { class: 'rank mono' }, k + 1), avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
+        compact ? null : h('td', { class: 'num' }, fmt(x.short)),
+        compact ? null : h('td', { class: 'num' }, fmt(x.long)),
+        compact ? null : h('td', { class: 'num' }, fmt(x.efficiency)),
+        compact ? null : h('td', { class: 'num' }, x.agenda ? `+${x.agenda}` : '–'),
+        h('td', { class: 'num' }, h('span', { class: 'rt-bar' }, h('i', { style: `width:${Math.max(0, (x.total / max) * 100)}%;background:${cc.color}` })), h('b', {}, fmt(x.total))));
+    })));
 }
 
 // ---------- final ----------
 function renderFinal() {
-  const st = state.final.standings;
+  const f = state.final;
   const hist = state.world.history;
   const start = hist[0].metrics;
+  const win = f.ratings[0];
+  const wc = countryOf(win.country);
   const series = state.countries.map((c) => ({
-    id: c.id, name: c.short, color: c.color, emphasis: c.control === 'human' || st.find((x) => x.country === c.id)?.human,
+    id: c.id, name: c.short, color: c.color, emphasis: c.control === 'human',
     values: hist.map((x) => Math.round((x.metrics[c.id].score - start[c.id].score) * 10) / 10),
   }));
-  const awards = ['prosperity', 'security', 'transparency', 'ethics'].map((m) => {
-    const best = [...state.countries].sort((a, b) => (state.world.metrics[b.id][m] - start[b.id][m]) - (state.world.metrics[a.id][m] - start[a.id][m]))[0];
-    const gain = state.world.metrics[best.id][m] - start[best.id][m];
-    return h('div', { class: 'award', style: `--cc:${best.color}` },
-      h('div', { class: 'small muted' }, `Best change in ${METRIC_LABELS[m]}`),
-      h('b', {}, best.name), h('span', { class: 'mono' }, `${gain > 0 ? '+' : ''}${gain.toFixed(1)}`));
-  });
-  const top = st.slice(0, 3);
   const c = myCountry();
+  const comp = (label, v, w) => h('div', { class: 'comp' }, h('span', { class: 'muted small' }, `${label}${w ? ` · ${Math.round(w * 100)}%` : ''}`), h('b', { class: 'mono' }, fmt(v)));
+  const o = f.outcome;
 
   return h('div', { class: 'stack' },
-    h('div', { class: 'panel stack' },
-      h('h3', {}, 'Final results'),
-      h('h1', {}, `${countryOf(st[0].country).name} improved the most`),
-      h('div', { class: 'podium' }, top.map((x, i) => {
-        const cc = countryOf(x.country);
-        return h('div', { class: `spot${i === 0 ? ' first' : ''}`, style: `--cc:${cc.color}` },
-          h('div', { class: 'rank' }, ['1st', '2nd', '3rd'][i]),
-          h('div', { class: 'nm' }, cc.name),
-          h('div', { class: 'sc' }, `${x.change > 0 ? '+' : ''}${x.change.toFixed(1)}`),
-          h('div', { class: 'small muted' }, x.players.length ? x.players.join(', ') : 'computer'));
-      })),
-      h('div', { class: 'awards' }, awards)),
+    h('section', { class: 'winner', style: `--cc:${wc.color}` },
+      h('div', { class: 'winner-main' },
+        avatar(wc, wc.leader?.name, 'xl'),
+        h('div', {},
+          h('div', { class: 'eyebrow' }, icon('trophy', 14), ' Leader of the game'),
+          h('h1', {}, wc.leader?.name ?? wc.name),
+          h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
+          h('div', { class: 'comps' },
+            comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
+            comp('Efficiency', win.efficiency, f.weights.efficiency), comp('Agenda', win.agenda, 0),
+            h('div', { class: 'comp total' }, h('span', { class: 'muted small' }, 'Leadership rating'), h('b', { class: 'mono' }, fmt(win.total)))))),
+      h('div', { class: 'outcome' },
+        h('div', { class: 'eyebrow' }, icon('globe', 14), ' How the world ended up'),
+        h('h2', {}, o.title), h('p', {}, o.text),
+        h('div', { class: 'outcome-stats small' },
+          h('span', {}, `Avg transparency ${o.stats.transparency}`), h('span', {}, `Avg ethics ${o.stats.ethics}`),
+          h('span', {}, `Avg security ${o.stats.security}`), h('span', {}, `Trade barriers ${o.stats.barriers}`)))),
     h('div', { class: 'grid-2' },
       h('section', { class: 'stack' },
-        h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Score change since the start, by round', zeroLine: true })),
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable()),
-        supplyPanel(null)),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership ratings'), ratingTable(false),
+          h('p', { class: 'small muted' }, 'Short term: average change in Prosperity and Supply security across rounds. Long term: progress in Transparency, Ethics, Resilience and Prosperity as a share of the room each had to improve. Efficiency: overall improvement per unit of policy cost.')),
+        h('div', { class: 'panel stack' },
+          h('div', {}, h('div', { class: 'eyebrow' }, icon('matrix', 14), ' Game theory read-out'), h('h3', {}, 'How each leader played the repeated game')),
+          h('div', { class: 'strat-grid' }, state.countries.map((cc) => {
+            const sp = f.strategies[cc.id];
+            const ag = f.agendas[cc.id];
+            return h('div', { class: 'strat', style: `--cc:${cc.color}` },
+              h('div', { class: 'row' }, avatar(cc, cc.leader?.name, 'xs'), h('b', {}, cc.short), h('span', { class: `badge ${sp.id === 'aggressor' ? 'warn' : sp.id === 'titfortat' ? '' : 'cat'}` }, sp.label)),
+              h('div', { class: 'small' }, sp.text),
+              h('div', { class: 'small muted mono' }, `${sp.firstStrikes} first strikes · ${sp.retaliations} retaliations · ${sp.friendly} cooperative moves`),
+              ag ? h('div', { class: `small agenda-line ${ag.met ? 'met' : 'missed'}` }, icon(ag.met ? 'check' : 'target', 13), ` Agenda: ${ag.text}`) : null);
+          }))),
+        h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Overall score change since the start, by round', zeroLine: true })),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable())),
       h('aside', { class: 'stack' },
         c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name} over the game`), kpiRow(c, start)) : null,
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Standings'), standingsTable(null)),
         state.you?.isHost
           ? h('button', { class: 'accent', style: 'width:100%', onclick: () => send({ type: 'lobby' }) }, 'Back to lobby (play again)')
           : h('p', { class: 'muted small' }, 'The host can start another game.'),

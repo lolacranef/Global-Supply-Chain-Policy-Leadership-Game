@@ -1,61 +1,92 @@
 #!/usr/bin/env node
-// All-computer games: a balance check for the policy model.
-//   npm run sim:world                       # 2,000 games, 8 rounds
-//   npm run sim:world -- --games 500 --rounds 10 --seed 7
+// All-computer games: a balance check for the policy model, the Monte Carlo leaders,
+// the Leadership rating, secret agendas and world outcomes.
+//   npm run sim:world                                  # 60 games, 8 rounds, full deliberation
+//   npm run sim:world -- --games 400 --sims 0          # fast heuristic leaders
+//   npm run sim:world -- --games 100 --rounds 10 --seed 7
 
 import { World, METRICS } from '../shared/world/sim.js';
 import { EVENTS } from '../shared/world/events.js';
-import { chooseAI } from '../shared/world/ai.js';
+import { chooseAI, candidatePool, AI_CONFIG } from '../shared/world/ai.js';
 import { COUNTRY_IDS } from '../shared/world/data.js';
+import { opKind, AI_OP } from '../shared/world/ops.js';
+import { drawAgendas, evaluateAgendas } from '../shared/world/agendas.js';
+import { leadershipRatings, worldOutcome } from '../shared/world/scoring.js';
 import { mulberry32 } from '../shared/engine.js';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
 );
-const GAMES = Number(args.games) || 2000;
+const GAMES = Number(args.games) || 60;
 const ROUNDS = Math.min(EVENTS.length, Number(args.rounds) || 8);
+if (args.sims != null) AI_CONFIG.sims = Number(args.sims);
 const rng = args.seed ? mulberry32(Number(args.seed)) : Math.random;
 
-const sum = Object.fromEntries(COUNTRY_IDS.map((c) => [c, { start: 0, end: 0, ...Object.fromEntries(METRICS.map((m) => [m, 0])) }]));
+const zero = () => ({ start: 0, end: 0, short: 0, long: 0, efficiency: 0, total: 0, agenda: 0, wins: 0, ...Object.fromEntries(METRICS.map((m) => [m, 0])) });
+const sum = Object.fromEntries(COUNTRY_IDS.map((c) => [c, zero()]));
 const actionCount = {};
 const usMoves = {};
-const wins = Object.fromEntries(COUNTRY_IDS.map((c) => [c, 0]));
+const outcomes = {};
+const agendaRate = {};
+const t0 = Date.now();
 
 for (let g = 0; g < GAMES; g++) {
   const w = new World();
+  const agendas = drawAgendas(rng);
   const start = w.allMetrics();
   for (let r = 0; r < ROUNDS; r++) {
     const event = EVENTS[r];
     w.startRound(event);
+    const pool = candidatePool(w, event);
     const actions = {};
     for (const c of COUNTRY_IDS) {
-      const { actions: list, profileMove } = chooseAI(w, c, event, rng);
-      actions[c] = list;
+      const { actions: list, profileMove } = chooseAI(w, c, event, rng, { pool });
+      actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
       for (const a of list) actionCount[a.type] = (actionCount[a.type] || 0) + 1;
       if (profileMove) usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] = (usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] || 0) + 1;
     }
     w.resolveRound(actions, event);
   }
   const end = w.allMetrics();
-  let best = null;
-  for (const c of COUNTRY_IDS) {
-    sum[c].start += start[c].score;
-    sum[c].end += end[c].score;
-    for (const m of METRICS) sum[c][m] += end[c][m];
-    const gain = end[c].score - start[c].score;
-    if (!best || gain > best.gain) best = { c, gain };
+  const ag = evaluateAgendas(w, agendas);
+  for (const [c, a] of Object.entries(ag)) {
+    agendaRate[`${c} ${a.id}`] ??= [0, 0];
+    agendaRate[`${c} ${a.id}`][0] += a.met ? 1 : 0;
+    agendaRate[`${c} ${a.id}`][1] += 1;
   }
-  wins[best.c]++;
+  const ratings = leadershipRatings(w.s, Object.fromEntries(Object.entries(ag).map(([c, a]) => [c, a.met])));
+  sum[ratings[0].country].wins++;
+  for (const rt of ratings) {
+    const s = sum[rt.country];
+    s.start += start[rt.country].score;
+    s.end += end[rt.country].score;
+    for (const m of METRICS) s[m] += end[rt.country][m];
+    s.short += rt.short;
+    s.long += rt.long;
+    s.efficiency += rt.efficiency;
+    s.total += rt.total;
+    s.agenda += rt.agenda ? 1 : 0;
+  }
+  const o = worldOutcome(w.s);
+  outcomes[o.title] = (outcomes[o.title] || 0) + 1;
 }
 
 const f = (x) => (x / GAMES).toFixed(1);
-console.log(`# ${GAMES} all-computer games, ${ROUNDS} rounds\n`);
-console.log('| Country | Start score | End score | Change | Prosperity | Security | Transparency | Ethics | Most improved |');
-console.log('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+console.log(`# ${GAMES} all-computer games, ${ROUNDS} rounds, ${AI_CONFIG.sims} simulated futures per plan (${((Date.now() - t0) / 1000).toFixed(0)}s)\n`);
+console.log('| Country | Score change | Short term | Long term | Efficiency | Agenda met | Rating | Wins |');
+console.log('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
 for (const c of COUNTRY_IDS) {
   const s = sum[c];
-  console.log(`| ${c} | ${f(s.start)} | ${f(s.end)} | ${((s.end - s.start) / GAMES).toFixed(1)} | ${f(s.prosperity)} | ${f(s.security)} | ${f(s.transparency)} | ${f(s.ethics)} | ${((wins[c] / GAMES) * 100).toFixed(0)}% |`);
+  console.log(`| ${c} | ${((s.end - s.start) / GAMES).toFixed(1)} | ${f(s.short)} | ${f(s.long)} | ${f(s.efficiency)} | ${((s.agenda / GAMES) * 100).toFixed(0)}% | ${f(s.total)} | ${((s.wins / GAMES) * 100).toFixed(0)}% |`);
 }
+console.log('\n## End state\n');
+console.log('| Country | Prosperity | Security | Transparency | Ethics |');
+console.log('| --- | ---: | ---: | ---: | ---: |');
+for (const c of COUNTRY_IDS) console.log(`| ${c} | ${f(sum[c].prosperity)} | ${f(sum[c].security)} | ${f(sum[c].transparency)} | ${f(sum[c].ethics)} |`);
+console.log('\n## World outcomes\n');
+for (const [k, v] of Object.entries(outcomes).sort((a, b) => b[1] - a[1])) console.log(`- ${k}: ${((v / GAMES) * 100).toFixed(0)}%`);
+console.log('\n## Secret agendas (met / drawn)\n');
+for (const [k, [m, n]] of Object.entries(agendaRate).sort()) console.log(`- ${k}: ${((m / n) * 100).toFixed(0)}% (${n})`);
 const total = Object.values(actionCount).reduce((a, b) => a + b, 0);
 console.log('\n## Policy mix\n');
 for (const [k, v] of Object.entries(actionCount).sort((a, b) => b[1] - a[1])) console.log(`- ${k}: ${((v / total) * 100).toFixed(1)}%`);

@@ -14,12 +14,22 @@ import {
   COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, NODES, RISK_HIGH, getCountry, getChain, initialTrust, ownerName,
 } from './data.js';
 import { getAction, describeAction } from './actions.js';
+import { opQuality } from './ops.js';
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 const r1 = (v) => Math.round(v * 10) / 10;
 const BUILD_STEP = 0.06;
 const BUILD_MAX = 0.18;
 const BUILDS_PER_STAGE = 2;
+// Tariffs: consumers pay IMPORT_COST, but a large economy recoups TARIFF_REVENUE through
+// revenue and terms of trade (foreign exporters absorb part of the tax), so a lone tariff
+// pays a little while the target loses export share. Mutual tariffs leave both worse
+// off: the classic trade-war Prisoner's Dilemma.
+const IMPORT_COST = 30;
+const TARIFF_REVENUE = 38;
+// A dominant supplier that withholds exports captures pricing power on what it still sells.
+const CONTROL_RENT = 1.45;
+const TARIFF_EXPORT_BITE = 120; // a 100% tariff cuts a buyer's purchases by 1/1.2
 export const METRICS = ['prosperity', 'security', 'transparency', 'ethics'];
 export const METRIC_LABELS = { prosperity: 'Prosperity', security: 'Supply security', transparency: 'Transparency', ethics: 'Ethics' };
 
@@ -28,6 +38,8 @@ const per = (fn) => Object.fromEntries(COUNTRY_IDS.map((c) => [c, fn(c)]));
 export class World {
   constructor(state) {
     this.s = state ?? World.initialState();
+    this.s.leak ??= per(() => ({})); // importer -> ban key -> share that slips past enforcement
+    this.s.spent ??= per(() => 0); // policy costs paid, for the efficiency score
     this.log = null; // collects adjustments during a resolution
   }
 
@@ -50,6 +62,8 @@ export class World {
       baseExports: null,
       history: [],
       hitBy: per(() => []), // who targeted this country last round
+      leak: per(() => ({})),
+      spent: per(() => 0),
     };
     const w = new World(s);
     s.baseExports = per((c) => w.exportVolume(c));
@@ -136,8 +150,12 @@ export class World {
         (x) => x.chain === node.chain && (x.target === c || x.target === 'ALL') && !this.inClub(node.owner, c),
       );
       if (ctl) return { a: 0, status: 'controlled' };
-      const banned = this.s.bans[c].some((k) => k === node.chain || k === 'all');
-      if (banned && node.risk >= RISK_HIGH && this.visible(c, node)) return { a: 0, status: 'banned' };
+      const ban = this.s.bans[c].find((k) => k === node.chain || k === 'all');
+      if (ban && node.risk >= RISK_HIGH && this.visible(c, node)) {
+        // Weak customs enforcement lets some banned goods through (relabeled or transshipped).
+        const leak = this.s.leak[c]?.[ban] ?? 0;
+        return { a: leak, status: 'banned', leak };
+      }
     }
     const d = this.s.disruptions[node.id];
     if (d && d.until >= this.s.round && !(d.crossBorderOnly && own)) return { a: d.factor, status: 'disrupted' };
@@ -209,7 +227,22 @@ export class World {
       const tariff = this.s.tariffs[d][c] ?? 0;
       for (const node of this.allNodes()) {
         if (node.owner !== c) continue;
-        v += (this.capacity(node) / totals[`${node.chain}:${node.stage}`]) * this.availability(d, node).a * (1 - tariff / 200);
+        v += (this.capacity(node) / totals[`${node.chain}:${node.stage}`]) * this.availability(d, node).a * (1 - tariff / TARIFF_EXPORT_BITE);
+      }
+    }
+    return v;
+  }
+
+  /** Market share a country withholds through its export controls (for pricing-power rents). */
+  controlledVolume(c) {
+    if (!this.s.controls[c].length) return 0;
+    const totals = this.stageTotals();
+    let v = 0;
+    for (const d of COUNTRY_IDS) {
+      if (d === c) continue;
+      for (const node of this.allNodes()) {
+        if (node.owner !== c) continue;
+        if (this.availability(d, node).status === 'controlled') v += this.capacity(node) / totals[`${node.chain}:${node.stage}`];
       }
     }
     return v;
@@ -226,7 +259,12 @@ export class World {
     const ethics = clamp(100 * (1 - 1.4 * exposure) + (this.s.laws[c] ? 4 : 0) + this.s.ethicsAdj[c]);
     const prosperity = this.s.prosperity[c];
     const score = (prosperity + security + transparency + ethics) / 4;
-    return { prosperity: r1(prosperity), security: r1(security), transparency: r1(transparency), ethics: r1(ethics), score: r1(score) };
+    // Resilience (not part of the score): how diversified the supply is, for the long-term rating.
+    const resilience = clamp(100 * mean(pics.map((p) => (1 - p.concentration) * Math.min(1, p.bottleneck + 0.15))));
+    return {
+      prosperity: r1(prosperity), security: r1(security), transparency: r1(transparency), ethics: r1(ethics), score: r1(score),
+      resilience: r1(resilience),
+    };
   }
 
   metric(c, name) {
@@ -242,7 +280,16 @@ export class World {
     const exportGain = this.exportVolume(c) - this.s.baseExports[c];
     const avail = CHAIN_IDS.reduce((s, k) => s + this.chainPicture(c, k).buffered, 0) / CHAIN_IDS.length;
     const online = this.s.built.filter((n) => n.owner === c && this.capacity(n) > 0).length;
-    return 62 + 1.1 * exportGain - 30 * this.importTariff(c) - 35 * (1 - avail) + Math.min(online, 4) - (this.s.laws[c] ? 1.5 : 0);
+    return 62 + 1.1 * exportGain + CONTROL_RENT * this.controlledVolume(c) - (IMPORT_COST - TARIFF_REVENUE) * this.importTariff(c) - 35 * (1 - avail) + Math.min(online, 4) - (this.s.laws[c] ? 1.5 : 0);
+  }
+
+  leastMapped(c) {
+    return CHAIN_IDS.reduce((best, x) => (this.s.depth[c][x] < this.s.depth[c][best] ? x : best), CHAIN_IDS[0]);
+  }
+
+  /** A deep copy that can be resolved without touching this world (for policy previews). */
+  clone() {
+    return new World(structuredClone(this.s));
   }
 
   // ---------- round flow ----------
@@ -301,21 +348,38 @@ export class World {
             for (const x of this.s.controls[c]) if (x.target !== 'ALL') trust(c, x.target, 5);
             this.s.controls[c] = [];
             break;
-          case 'forcedLaborBan':
+          case 'forcedLaborBan': {
             if (!this.s.bans[c].includes(a.chain)) this.s.bans[c].push(a.chain);
+            const q = opQuality(a.op);
+            const leak = Math.round(0.5 * (1 - q) * 100) / 100;
+            this.s.leak[c][a.chain] = leak;
+            note = leak > 0 ? `customs check ${Math.round(q * 100)}%: about ${Math.round(leak * 100)}% of banned goods still slip through` : 'airtight enforcement';
             break;
+          }
           case 'liftBan':
             this.s.bans[c] = [];
+            this.s.leak[c] = {};
             break;
-          case 'dueDiligence':
+          case 'dueDiligence': {
             this.s.laws[c] = true;
+            const q = opQuality(a.op);
+            if (q >= 0.6) {
+              const k = this.leastMapped(c);
+              this.s.depth[c][k] = Math.min(2, this.s.depth[c][k] + 1);
+              note = `ownership trace ${Math.round(q * 100)}%: an extra tier of ${getChain(k).name} mapped now`;
+            } else note = `ownership trace ${Math.round(q * 100)}%: no immediate breakthrough`;
             break;
+          }
           case 'repealLaw':
             this.s.laws[c] = false;
             break;
-          case 'audit':
-            this.s.depth[c][a.chain] = 2;
+          case 'audit': {
+            const q = opQuality(a.op);
+            const reach = q >= 0.6 ? 2 : 1;
+            this.s.depth[c][a.chain] = Math.max(this.s.depth[c][a.chain], reach);
+            note = reach === 2 ? `ownership trace ${Math.round(q * 100)}%: mapped down to the mine` : `ownership trace ${Math.round(q * 100)}%: only one tier mapped`;
             break;
+          }
           case 'invest': {
             const mine = this.s.built.filter((n) => n.owner === c && n.chain === a.chain && n.stage === a.stage);
             if (mine.length >= BUILDS_PER_STAGE) {
@@ -349,7 +413,10 @@ export class World {
             trust(c, a.target, 12);
             break;
         }
-        if (cost) this.adjust(c, 'prosperity', -cost, `${def.label} (cost)`);
+        if (cost) {
+          this.adjust(c, 'prosperity', -cost, `${def.label} (cost)`);
+          this.s.spent[c] += cost;
+        }
         headlines.push({ country: c, kind: 'policy', type: a.type, text: describeAction(a), note });
       }
     }
@@ -357,7 +424,7 @@ export class World {
     // Laws deepen supplier maps over time.
     for (const c of COUNTRY_IDS) {
       if (!this.s.laws[c]) continue;
-      const k = CHAIN_IDS.reduce((best, x) => (this.s.depth[c][x] < this.s.depth[c][best] ? x : best), CHAIN_IDS[0]);
+      const k = this.leastMapped(c);
       this.s.depth[c][k] = Math.min(2, this.s.depth[c][k] + 1);
     }
 
@@ -409,6 +476,8 @@ export class World {
       controls: this.s.controls,
       bans: this.s.bans,
       laws: this.s.laws,
+      leak: this.s.leak,
+      spent: this.s.spent,
       trust: this.s.trust,
       stockpile: this.s.stockpile,
       revealed: this.s.revealed,
@@ -432,13 +501,13 @@ export class World {
       };
     }
     for (const node of this.allNodes()) {
-      const { a, status } = this.availability(c, node);
+      const { a, status, leak } = this.availability(c, node);
       const cap = this.capacity(node);
       if (all || this.visible(c, node)) {
         nodes.push({
           id: node.id, chain: node.chain, stage: node.stage, owner: node.owner, ownerName: ownerName(node.owner),
           label: node.label, loc: node.loc, share: cap, risk: node.risk, note: node.note || '',
-          status, a, flagged: this.s.revealed.includes(node.id), built: Boolean(node.builtRound),
+          status, a, leak: leak ?? null, flagged: this.s.revealed.includes(node.id), built: Boolean(node.builtRound),
           disrupted: this.s.disruptions[node.id]?.factor ?? null,
         });
       } else {

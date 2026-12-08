@@ -87,7 +87,8 @@ export class Hub {
       } else {
         room = this.rooms.get(conn.roomCode);
         if (!room || !conn.playerId) throw new GameError('Join a room first.');
-        handler(this, conn, msg, room);
+        // A handler returning QUIET answered only the sender: nothing changed for the room.
+        if (handler(this, conn, msg, room) === QUIET) return;
       }
       if (room) this.broadcast(room);
     } catch (err) {
@@ -106,6 +107,7 @@ export class Hub {
 }
 
 const ENTRY = new Set(['create', 'join', 'resume']);
+const QUIET = Symbol('quiet');
 
 const HANDLERS = {
   create(hub, conn, msg) {
@@ -135,6 +137,11 @@ const HANDLERS = {
   claim: (hub, conn, msg, room) => room.claim(conn.playerId, msg.country ?? null),
   submit: (hub, conn, msg, room) => room.submit(conn.playerId, msg.actions),
   unsubmit: (hub, conn, msg, room) => room.unsubmit(conn.playerId),
+  op: (hub, conn, msg, room) => room.reportOp(conn.playerId, msg.index, msg.score),
+  preview(hub, conn, msg, room) {
+    conn.send({ type: 'preview', key: String(msg.key ?? '').slice(0, 200), ...room.preview(conn.playerId, msg.actions) });
+    return QUIET;
+  },
   resolve: (hub, conn, msg, room) => room.forceResolve(conn.playerId),
   next: (hub, conn, msg, room) => room.next(conn.playerId),
   lobby: (hub, conn, msg, room) => room.backToLobby(conn.playerId),

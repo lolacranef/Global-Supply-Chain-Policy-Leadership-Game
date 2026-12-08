@@ -8,12 +8,11 @@ import { s, h, withTip } from '../dom.js';
 import { COUNTRY_PATHS, MAP } from './map-data.js';
 import { project } from './project.js';
 
-const NEUTRAL_NODE = '#52606d';
-const FLOW = '#486581';
+const NEUTRAL_NODE = '#7d8fa5';
 const STATUS = { critical: '#dc3c3d', warning: '#fbb315' };
 const STATUS_TEXT = {
   own: 'Your own facility', ok: 'Supplying you', tariffed: 'Supplying you (tariffed)', disrupted: 'Disrupted: reduced output',
-  controlled: 'Blocked: export controls', banned: 'Blocked: your import ban', building: 'Under construction',
+  controlled: 'Blocked: export controls', banned: 'Blocked: your import ban', leaking: 'Banned, but leaking through weak enforcement', building: 'Under construction',
 };
 
 const pct = (x) => `${Math.round(x * 100)}%`;
@@ -82,10 +81,23 @@ export function renderMap(o) {
 
   // Flows
   const flows = s('g', { class: 'flows' });
+  const cargo = s('g', { class: 'cargo' });
+  let shipments = 0;
+  const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const addFlow = (from, to, weight, status, delay) => {
     if (weight < 0.012) return;
     const cls = status === 'blocked' ? 'flow blocked' : status === 'disrupted' ? 'flow disrupted' : status === 'unknown' ? 'flow unknown' : 'flow';
-    flows.append(s('path', { d: curve(from, to), class: cls, 'stroke-width': (0.8 + 7 * weight).toFixed(2), style: `animation-delay:${delay}s` }));
+    const d = curve(from, to);
+    flows.append(s('path', { d, class: cls, 'stroke-width': (0.8 + 7 * weight).toFixed(2), style: `animation-delay:${delay}s` }));
+    // Moving cargo on open routes: bigger flows carry more, faster shipments.
+    if (reduce || status === 'blocked' || weight < 0.04 || shipments > 40) return;
+    const n = weight > 0.25 ? 2 : 1;
+    const dur = status === 'disrupted' ? 9 : 5.5;
+    for (let k = 0; k < n; k++) {
+      shipments++;
+      cargo.append(s('circle', { r: status === 'unknown' ? 1.6 : 2.2, class: `ship ${status}` },
+        s('animateMotion', { path: d, dur: `${dur}s`, begin: `${(delay + (k * dur) / n + Math.random() * 1.5).toFixed(2)}s`, repeatCount: 'indefinite' })));
+    }
   };
   for (let st = 0; st < 2; st++) {
     for (const a of byStage[st]) {
@@ -106,6 +118,7 @@ export function renderMap(o) {
     }
   }
   svg.append(flows);
+  svg.append(cargo);
 
   // Unknown-supplier fog
   for (const f of hidden) {
@@ -145,7 +158,7 @@ export function renderMap(o) {
       h('strong', {}, n.label),
       h('div', {}, `${n.ownerName} · ${chainMeta.stages[n.stage]}`),
       h('div', {}, `Global share: ${pct(n.share)}`),
-      h('div', {}, `Status: ${STATUS_TEXT[n.status] ?? n.status}${n.disrupted ? ` (${pct(n.disrupted)} output)` : ''}`),
+      h('div', {}, `Status: ${STATUS_TEXT[n.status] ?? n.status}${n.disrupted ? ` (${pct(n.disrupted)} output)` : ''}${n.status === 'banned' && n.leak ? `. About ${pct(n.leak)} still slips through.` : ''}`),
       h('div', {}, n.risk >= riskHigh ? `⚠ High labor/human-rights risk (${pct(n.risk)})` : `Labor-rights risk: ${pct(n.risk)}`),
       n.note ? h('div', { class: 'tip-muted' }, n.note) : null,
     ]);
