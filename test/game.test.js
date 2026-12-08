@@ -170,16 +170,25 @@ test('enforcement policies wait for their operation; the result sets their stren
   assert.deepEqual(room.snapshotFor(a.id).report.opResults.EU, [{ kind: 'customs', chain: 'battery', score: 0.8, missed: false }]);
 });
 
-test('previews show a draft policy\'s own effect without changing the world', () => {
+test('forecasts are hidden in play; the reveal explains what every card would have scored', () => {
   const { room, a } = setup();
+  room.updateSettings(a.id, { timerSec: 0 });
   room.start(a.id);
-  const before = JSON.stringify(room.world.s);
-  const p = room.preview(a.id, [{ type: 'dueDiligence' }, { type: 'stockpile', chain: 'magnet' }]);
-  assert.equal(JSON.stringify(room.world.s), before);
-  assert.ok(p.deltas.transparency > 0, 'disclosure law raises transparency');
-  assert.ok(p.deltas.prosperity < 0, 'and costs money');
-  assert.ok(p.later.transparency >= p.deltas.transparency);
-  assert.deepEqual(room.preview(a.id, [{ type: 'bogus' }]).deltas.score, 0);
+  assert.throws(() => room.preview(a.id, [{ type: 'dueDiligence' }]), /hidden/);
+  const snap = room.snapshotFor(a.id);
+  assert.ok(snap.situation?.chains?.battery, 'players get the same clues the virtual leaders read');
+  const opts = snap.event.dilemma.options;
+  for (const p of room.players.values()) {
+    const rival = room.snapshotFor(p.id).situation.rival;
+    room.submit(p.id, opts[0].actions.map((x) => (x.target === '$rival' ? { ...x, target: rival } : x)));
+    for (const x of room.decisions[p.country].ops) room.reportOp(p.id, x.i, 0.7);
+  }
+  assert.equal(room.phase, 'resolve');
+  const why = room.snapshotFor(a.id).report.why;
+  assert.equal(why.cards.length, opts.length);
+  assert.equal(why.played, 0, 'the played card is recognised');
+  assert.ok(why.cards.every((c) => Number.isFinite(c.score) && c.reasons.length >= 1), 'every card gets a score and a reason');
+  assert.equal(why.cards[0].score, why.actual, 'the played card\'s what-if matches what really happened');
 });
 
 test('final results rank leaders on short-term, long-term and efficiency, with secret agendas', () => {

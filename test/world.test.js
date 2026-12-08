@@ -175,21 +175,40 @@ test('policy costs are tracked for efficiency, and clone() leaves the original u
   assert.ok(copy.metrics('JP').resilience >= 0);
 });
 
-test('virtual leaders deliberate by simulation and report their reasoning', () => {
+test('virtual leaders pick a response card from the visible clues, like a player', () => {
   const w = new World();
+  w.s.fit = true;
   const e = getEvent('typhoon');
   w.startRound(e);
   const rng = mulberry32(9);
-  const us = chooseAI(w, 'US', e, rng, { sims: 3 });
-  const cn = chooseAI(w, 'CN', e, rng, { sims: 3 });
+  const us = chooseAI(w, 'US', e, rng);
+  const cn = chooseAI(w, 'CN', e, rng);
   for (const [r, persona] of [[us, 'profile'], [cn, 'generic']]) {
     const d = r.deliberation;
     assert.equal(d.persona, persona);
-    assert.ok(d.options.length >= 2 && d.sims >= 9);
+    assert.equal(d.sims, 0, 'no peeking at the simulation');
+    assert.equal(d.options.length, e.dilemma.options.length, 'the same three cards a player sees');
     const p = d.options.reduce((a, o) => a + o.p, 0);
     assert.ok(Math.abs(p - 1) < 0.01, 'option odds sum to 1');
     assert.deepEqual(d.options[d.choice].text, r.actions.map((a) => describeAction(a)));
   }
+});
+
+test('situational fit: the same card pays off in one situation and not another', async () => {
+  const { policyFit, situation } = await import('../shared/world/fit.js');
+  const w = new World();
+  const e = getEvent('taiwan-quake');
+  w.startRound(e);
+  const sit = situation(w, 'US', e);
+  const stock = [{ type: 'stockpile', chain: 'chip' }];
+  const cut = policyFit({ ...sit, chains: { ...sit.chains, chip: { ...sit.chains.chip, disrupted: true, stock: false } } }, 'US', stock);
+  const had = policyFit({ ...sit, chains: { ...sit.chains, chip: { ...sit.chains.chip, stock: true } } }, 'US', stock);
+  assert.ok(cut[0].good && !had[0].good, 'a stockpile helps when supply is cut, and is wasted if you already had one');
+  const late = policyFit({ ...sit, roundsLeft: 0 }, 'US', [{ type: 'invest', chain: 'chip', stage: 1 }]);
+  assert.ok(!late[0].good, 'new plants do not pay off at the end of the game');
+  const peace = [{ type: 'diplomacy', target: 'CN' }];
+  assert.ok(policyFit(sit, 'US', peace, { CN: [{ type: 'diplomacy', target: 'US' }] })[0].d.prosperity
+    > policyFit(sit, 'US', peace, { CN: [{ type: 'tariff', target: 'US' }] })[0].d.prosperity, 'what the rival plays matters');
 });
 
 test('game theory: payoff matrices find equilibria; strategy profiles read the play', async () => {

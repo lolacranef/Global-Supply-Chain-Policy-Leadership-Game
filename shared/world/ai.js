@@ -1,24 +1,25 @@
-// Computer-run countries: "virtual leaders" that deliberate by Monte Carlo simulation.
+// Computer-run countries: "virtual leaders" that play by the same rules as people.
 //
 // 1. If the leader's profile is ready AND has a response map below, its move on a
 //    linked event is drawn from the profile's own odds (shared/engine.js), with the
 //    profile's world-state meters derived from the live simulation.
-// 2. Remaining slots are planned by simulation. The leader shortlists candidate
-//    plans, plays each one forward through several simulated futures (other
-//    countries' moves sampled from their likely options, enforcement quality varied,
-//    two rounds ahead so slow policies like new plants count; rivals it hits in round
-//    one answer tit-for-tat in round two, more likely the less they trust it: the
-//    repeated-game logic that makes escalation costly), scores every future
-//    with its persona's utility, and picks a plan with softmax odds.
+// 2. Otherwise it picks one of the crisis's three response cards, the same ones a player
+//    sees. It reads the same visible clues (shared/world/fit.js: disruptions, stockpiles,
+//    trust, the club, the treasury, the rounds left), weighs them by its persona, and
+//    misjudges a little, like a person. It cannot run the simulation, see the cards'
+//    hidden weights, or know what anyone else will play.
 //    Personas: a ready profile supplies `persona` below; shells use the generic
 //    national-interest persona (equal weights plus light AI_BIAS tendencies).
+// 3. Its operations (customs checks, ownership traces) score unevenly, averaging about
+//    what a person manages (aiOpScore).
 
 import { adjustedOdds, drawOutcome, isPlayable } from '../engine.js';
 import { getLeader } from '../leaders/index.js';
 import { AI_BIAS, CHAIN_IDS, COUNTRY_IDS, getCountry, NODES } from './data.js';
 import { ACTIONS_PER_ROUND, normalizeAction, describeAction } from './actions.js';
 import { METRICS } from './sim.js';
-import { strongestLever } from './strategy.js';
+import { mainRival } from './strategy.js';
+import { policyFit, situation } from './fit.js';
 
 const clamp = (v) => Math.max(0, Math.min(100, v));
 
@@ -132,13 +133,23 @@ function genericPersona(c) {
   };
 }
 
-/** Simulated futures per candidate plan. Tests lower it to stay fast. */
-export const AI_CONFIG = { sims: 6 };
-const PLANS = 6;
+/** Kept for compatibility with older callers; leaders no longer simulate the hidden world. */
+export const AI_CONFIG = { sims: 0 };
+
+/**
+ * How sharply a virtual leader reads the situation. `noise` is the spread of its misjudgment
+ * of each option (in score points), set so computer-run leaders read the clues about as well as
+ * an attentive human player: better than chance, far from perfect.
+ */
+export const JUDGMENT = { noise: 0.9, temperature: 0.8 };
 
 /**
  * Choose policies for a computer-run country.
- * @returns {{ actions: object[], profileMove: object|null }}
+ * Fair play: a virtual leader sees what a human sees (the crisis card, its own weak spots,
+ * stockpiles, trust, the club, the rounds left) and picks one of the same response cards.
+ * It does not run the simulation, does not know the cards' hidden weights, and does not
+ * know what anyone else will play.
+ * @returns {{ actions: object[], profileMove: object|null, deliberation: object|null }}
  */
 export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
   const leader = getLeader(getCountry(c).leaderId);
@@ -173,27 +184,84 @@ export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
     }
   }
 
-  const bias = biasFor(c, leader);
-  const cands = genericCandidates(w, c, event, bias);
-  const sims = opts.sims ?? AI_CONFIG.sims;
   let deliberation = null;
-  if (actions.length < ACTIONS_PER_ROUND && sims > 0) {
-    const persona = (resp?.persona) ?? genericPersona(c);
+  if (actions.length < ACTIONS_PER_ROUND && event?.dilemma) {
+    const persona = resp?.persona ?? genericPersona(c);
     const meters = resp?.meters ? resp.meters(w) : null;
-    deliberation = deliberate(w, c, event, rng, { persona, meters, fixed: actions, cands, sims, pool: opts.pool });
-    deliberation.leader = leader?.name ?? getCountry(c).name;
-    deliberation.persona = resp?.persona ? 'profile' : 'generic';
-    actions.splice(0, actions.length, ...deliberation.plan);
-    delete deliberation.plan;
+    deliberation = judge(w, c, event, rng, { persona, meters, fixed: actions });
+    if (deliberation) {
+      deliberation.leader = leader?.name ?? getCountry(c).name;
+      deliberation.persona = resp?.persona ? 'profile' : 'generic';
+      actions.splice(0, actions.length, ...deliberation.plan);
+      delete deliberation.plan;
+    }
   }
-  while (actions.length < ACTIONS_PER_ROUND && cands.length) {
-    const pick = weightedPick(cands, rng);
-    const [cand] = cands.splice(pick, 1);
-    if (clash(actions, cand.action)) continue;
-    actions.push(cand.action);
+  if (actions.length < ACTIONS_PER_ROUND) {
+    const cands = opts.pool?.[c] ? [...opts.pool[c]] : genericCandidates(w, c, event, biasFor(c, leader));
+    while (actions.length < ACTIONS_PER_ROUND && cands.length) {
+      const pick = weightedPick(cands, rng);
+      const [cand] = cands.splice(pick, 1);
+      if (clash(actions, cand.action)) continue;
+      actions.push(cand.action);
+    }
   }
   return { actions, profileMove, deliberation };
 }
+
+const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
+
+/** Read the visible clues, weigh each response card, and pick one (softmax over a noisy read). */
+function judge(w, c, event, rng, { persona, meters, fixed }) {
+  const sit = situation(w, c, event);
+  const rival = mainRival(w, c);
+  const affinity = persona.adjust && meters ? persona.adjust(meters, persona.affinity) : persona.affinity;
+  const wsum = METRICS.reduce((a, m) => a + persona.weights[m], 0);
+  const options = [];
+  for (const o of event.dilemma.options) {
+    const plan = [...fixed];
+    for (const raw of o.actions) {
+      if (plan.length >= ACTIONS_PER_ROUND) break;
+      try {
+        const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
+        if (!plan.some((x) => key(x) === key(a))) plan.push(a); // a card may hold two of a kind (e.g. two stockpiles)
+      } catch {
+        /* this response isn't open to this country */
+      }
+    }
+    if (plan.length === fixed.length) continue;
+    // The leader expects a competent operation and doesn't know what rivals will play.
+    const fits = policyFit(sit, c, plan.map((a) => ({ ...a, op: 0.65 })), {});
+    const d = Object.fromEntries(METRICS.map((m) => [m, 0]));
+    for (const f of fits) for (const [m, v] of Object.entries(f.d)) d[m] += v;
+    const read = METRICS.reduce((a, m) => a + (persona.weights[m] * d[m]) / wsum, 0);
+    const lean = plan.reduce((a, x) => a + (affinity[x.type] ?? 0), 0) / 2;
+    options.push({ label: o.label, actions: plan, text: plan.map(describeAction), eu: read + lean + gauss(rng) * JUDGMENT.noise, d });
+  }
+  if (!options.length) return null;
+  const top = Math.max(...options.map((o) => o.eu));
+  const ex = options.map((o) => Math.exp((o.eu - top) / JUDGMENT.temperature));
+  const z = ex.reduce((a, b) => a + b, 0);
+  let r = rng() * z;
+  let choice = options.length - 1;
+  for (let i = 0; i < ex.length; i++) {
+    r -= ex[i];
+    if (r <= 0) {
+      choice = i;
+      break;
+    }
+  }
+  const r1 = (v) => Math.round(v * 10) / 10;
+  return {
+    plan: options[choice].actions,
+    choice,
+    sims: 0,
+    personaLabel: persona.label,
+    options: options.map((o, i) => ({ label: o.label, text: o.text, eu: r1(o.eu), p: Math.round((ex[i] / z) * 1000) / 1000, d: Object.fromEntries(METRICS.map((m) => [m, r1(o.d[m])])) })),
+  };
+}
+
+/** Operation quality for a computer-run country: varies like a human's, averaging about the same. */
+export const aiOpScore = (rng = Math.random) => Math.round((0.35 + 0.55 * rng()) * 100) / 100;
 
 function biasFor(c, leader) {
   return { ...(AI_BIAS[c] || {}), ...(leader && PATTERN_BIAS[leader.id] && isPlayable(leader) ? PATTERN_BIAS[leader.id] : {}) };
@@ -211,99 +279,6 @@ export function retaliationOdds(w, d, c) {
 /** Likely options for every country, computed once per round and reused by every rollout. */
 export function candidatePool(w, event) {
   return Object.fromEntries(COUNTRY_IDS.map((c) => [c, genericCandidates(w, c, event, biasFor(c, getLeader(getCountry(c).leaderId)))]));
-}
-
-function samplePlan(cands, rng) {
-  const pool = [...cands];
-  const out = [];
-  while (out.length < ACTIONS_PER_ROUND && pool.length) {
-    const [cand] = pool.splice(weightedPick(pool, rng), 1);
-    if (!clash(out, cand.action)) out.push(cand.action);
-  }
-  return out;
-}
-
-/** Monte Carlo deliberation for one computer-run leader. */
-function deliberate(w, c, event, rng, { persona, meters, fixed, cands, sims, pool }) {
-  pool ??= candidatePool(w, event);
-  const affinity = persona.adjust && meters ? persona.adjust(meters, persona.affinity) : persona.affinity;
-  const singles = [];
-  const appeal = (x) => x.w + (affinity[x.action.type] ?? 0);
-  for (const cand of [...cands].sort((a, b) => appeal(b) - appeal(a))) {
-    if (singles.length >= 5) break;
-    if (!clash([...fixed, ...singles.map((x) => x.action)], cand.action)) singles.push(cand);
-  }
-  let plans = [];
-  if (fixed.length) plans = singles.map((x) => ({ actions: [...fixed, x.action], w: x.w }));
-  else {
-    for (let i = 0; i < singles.length; i++) {
-      for (let j = i + 1; j < singles.length; j++) {
-        if (!clash([singles[i].action], singles[j].action)) plans.push({ actions: [singles[i].action, singles[j].action], w: singles[i].w + singles[j].w });
-      }
-    }
-  }
-  plans = plans.sort((a, b) => b.w - a.w).slice(0, PLANS);
-  if (!plans.length) return { plan: fixed, options: [], choice: -1, sims: 0 };
-
-  const wsum = METRICS.reduce((a, m) => a + persona.weights[m], 0);
-  // Common random numbers: every plan, and a "hold course" baseline, faces the same
-  // sampled futures, so differences come from the plan rather than from luck.
-  const futures = Array.from({ length: sims }, () => {
-    const acts = {};
-    for (const other of COUNTRY_IDS) if (other !== c) acts[other] = samplePlan(pool[other] ?? [], rng);
-    const ret = Object.fromEntries(COUNTRY_IDS.map((d) => [d, rng()]));
-    return { acts, ret, op: Math.max(0, Math.min(1, 0.65 + (rng() - 0.5) * 0.5)) };
-  });
-  const playOut = (own, f) => {
-    const sim = w.clone();
-    sim.resolveRound({ ...f.acts, [c]: own.map((a) => ({ ...a, op: f.op })) }, event);
-    sim.startRound(null);
-    const answer = {};
-    for (const d of COUNTRY_IDS) {
-      if (d === c || !sim.s.hitBy[d].includes(c)) continue;
-      if (f.ret[d] < retaliationOdds(sim, d, c)) answer[d] = [strongestLever(sim, d, c).action];
-    }
-    sim.resolveRound(answer, null);
-    return sim.metrics(c);
-  };
-  const holds = futures.map((f) => playOut([], f));
-  const options = plans.map((plan) => {
-    const d = Object.fromEntries(METRICS.map((m) => [m, 0]));
-    let total = 0;
-    futures.forEach((f, k) => {
-      const m = playOut(plan.actions, f);
-      let u = 0;
-      for (const k2 of METRICS) {
-        const diff = m[k2] - holds[k][k2];
-        d[k2] += diff / sims;
-        u += (persona.weights[k2] * diff) / wsum;
-      }
-      total += u;
-    });
-    const lean = plan.actions.reduce((a, x) => a + (affinity[x.type] ?? 0), 0);
-    return { actions: plan.actions, text: plan.actions.map(describeAction), eu: total / sims + lean, d };
-  });
-  const tau = persona.temperature;
-  const top = Math.max(...options.map((o) => o.eu));
-  const ex = options.map((o) => Math.exp((o.eu - top) / tau));
-  const z = ex.reduce((a, b) => a + b, 0);
-  let r = rng() * z;
-  let choice = options.length - 1;
-  for (let i = 0; i < ex.length; i++) {
-    r -= ex[i];
-    if (r <= 0) {
-      choice = i;
-      break;
-    }
-  }
-  const r1 = (v) => Math.round(v * 10) / 10;
-  return {
-    plan: options[choice].actions,
-    choice,
-    sims: (options.length + 1) * sims,
-    personaLabel: persona.label,
-    options: options.map((o, i) => ({ text: o.text, eu: r1(o.eu), p: Math.round((ex[i] / z) * 1000) / 1000, d: Object.fromEntries(METRICS.map((m) => [m, r1(o.d[m])])) })),
-  };
 }
 
 function weightedPick(cands, rng) {

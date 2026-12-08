@@ -15,6 +15,8 @@ import {
 } from './data.js';
 import { getAction, describeAction } from './actions.js';
 import { opQuality } from './ops.js';
+import { policyFit, situation, cardIndex } from './fit.js';
+import { CARD_WEIGHTS } from './card-weights.js';
 
 const clamp = (v, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -40,6 +42,7 @@ export class World {
     this.s = state ?? World.initialState();
     this.s.leak ??= per(() => ({})); // importer -> ban key -> share that slips past enforcement
     this.s.spent ??= per(() => 0); // policy costs paid, for the efficiency score
+    this.s.fitAdj ??= per(() => ({ security: 0, transparency: 0 })); // situational fit (see fit.js), fades over time
     this.log = null; // collects adjustments during a resolution
   }
 
@@ -112,6 +115,7 @@ export class World {
   adjust(c, metric, delta, reason) {
     if (metric === 'prosperity') this.s.prosperity[c] = clamp(this.s.prosperity[c] + delta);
     else if (metric === 'ethics') this.s.ethicsAdj[c] += delta;
+    else if (metric === 'security' || metric === 'transparency') this.s.fitAdj[c][metric] += delta;
     this.log?.push({ country: c, metric, delta, reason });
   }
 
@@ -253,8 +257,9 @@ export class World {
   metrics(c) {
     const pics = CHAIN_IDS.map((k) => this.chainPicture(c, k));
     const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
-    const security = clamp(100 * mean(pics.map((p) => p.security)));
-    const transparency = clamp(100 * mean(pics.flatMap((p) => p.stages.map((x) => x.transparency))));
+    const adj = this.s.fitAdj?.[c] ?? { security: 0, transparency: 0 };
+    const security = clamp(100 * mean(pics.map((p) => p.security)) + adj.security);
+    const transparency = clamp(100 * mean(pics.flatMap((p) => p.stages.map((x) => x.transparency))) + adj.transparency);
     const exposure = mean(pics.flatMap((p) => p.stages.map((x) => x.risk)));
     const ethics = clamp(100 * (1 - 1.4 * exposure) + (this.s.laws[c] ? 4 : 0) + this.s.ethicsAdj[c]);
     const prosperity = this.s.prosperity[c];
@@ -309,6 +314,21 @@ export class World {
   resolveRound(actions, event) {
     const before = this.allMetrics();
     const beforeStatus = this.statusSnapshot();
+    // Situational fit is judged on the world as players saw it when they chose.
+    const fit = {};
+    if (this.s.fit) {
+      for (const c of COUNTRY_IDS) {
+        if (!actions[c]?.length) continue;
+        const others = Object.fromEntries(COUNTRY_IDS.filter((d) => d !== c).map((d) => [d, actions[d] ?? []]));
+        fit[c] = policyFit(situation(this, c, event), c, actions[c], others);
+        const k = cardIndex(event, actions[c]);
+        const wgt = k >= 0 ? CARD_WEIGHTS[event.id]?.[k] ?? 0 : 0;
+        if (wgt) {
+          const d = Object.fromEntries(METRICS.map((m) => [m, wgt]));
+          fit[c].push({ type: 'card', why: `Knock-on effects of “${event.dilemma.options[k].label}”`, d, good: wgt >= 0 });
+        }
+      }
+    }
     this.log = [];
     const headlines = [];
     const hitBy = per(() => []);
@@ -439,6 +459,7 @@ export class World {
     // Reputational effects fade slowly; stockpiles run down; disruptions expire.
     for (const c of COUNTRY_IDS) {
       this.s.ethicsAdj[c] = Math.abs(this.s.ethicsAdj[c]) < 1 ? 0 : this.s.ethicsAdj[c] * 0.8;
+      for (const m of ['security', 'transparency']) this.s.fitAdj[c][m] = Math.abs(this.s.fitAdj[c][m]) < 1 ? 0 : this.s.fitAdj[c][m] * 0.8;
       for (const k of Object.keys(this.s.stockpile[c])) {
         this.s.stockpile[c][k] -= 1;
         if (this.s.stockpile[c][k] <= 0) delete this.s.stockpile[c][k];
@@ -446,12 +467,13 @@ export class World {
     }
     for (const [id, d] of Object.entries(this.s.disruptions)) if (d.until <= this.s.round) delete this.s.disruptions[id];
     this.s.hitBy = hitBy;
+    for (const [c, fits] of Object.entries(fit)) for (const f of fits) for (const [m, v] of Object.entries(f.d)) this.adjust(c, m, v, f.why);
 
     const after = this.allMetrics();
     this.s.history.push({ round: this.s.round, metrics: after });
     const adjustments = this.log;
     this.log = null;
-    return { round: this.s.round, event: event?.id ?? null, headlines, adjustments, before, after, beforeStatus };
+    return { round: this.s.round, event: event?.id ?? null, headlines, adjustments, before, after, beforeStatus, fit };
   }
 
   /** Statuses of every facility for every country (used to animate what changed). */

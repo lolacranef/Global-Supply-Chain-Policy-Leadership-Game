@@ -10,7 +10,8 @@
     "test": "node --test test/*.test.js",
     "sim": "node sim/montecarlo.js",
     "sim:world": "node sim/world.js",
-    "build:map": "node tools/build-map.js"
+    "build:map": "node tools/build-map.js",
+    "balance": "node tools/balance-cards.js"
   },
   "engines": {
     "node": ">=20"

@@ -9,14 +9,15 @@ import { isPlayable } from './engine.js';
 import { getLeader } from './leaders/index.js';
 import { World } from './world/sim.js';
 import { EVENTS, getEvent } from './world/events.js';
-import { chooseAI, candidatePool, PROFILE_RESPONSES } from './world/ai.js';
+import { chooseAI, candidatePool, PROFILE_RESPONSES, aiOpScore } from './world/ai.js';
+import { cardIndex, situation } from './world/fit.js';
 import { normalizeActions, normalizeAction, ACTIONS, ACTIONS_PER_ROUND } from './world/actions.js';
 import { COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, REGIONS, TIER_LABEL, RISK_HIGH } from './world/data.js';
 import { METRICS } from './world/sim.js';
-import { opKind, AI_OP, MISSED_OP, DEFAULT_OP } from './world/ops.js';
+import { opKind, MISSED_OP, DEFAULT_OP } from './world/ops.js';
 import { drawAgendas, getAgenda, evaluateAgendas } from './world/agendas.js';
 import { leadershipRatings, worldOutcome, WEIGHTS, AGENDA_BONUS } from './world/scoring.js';
-import { payoffMatrix, strategyProfiles } from './world/strategy.js';
+import { payoffMatrix, strategyProfiles, mainRival } from './world/strategy.js';
 
 export const MAX_PLAYERS = 40;
 export const TIMER_CHOICES = [0, 60, 90, 120, 180, 300]; // 0 = no timer, host resolves
@@ -210,6 +211,7 @@ export class Room {
     const ids = EVENTS.map((e) => e.id);
     this.order = (this.settings.order === 'shuffle' ? shuffle(ids, this.rng) : ids).slice(0, this.settings.rounds);
     this.agendas = drawAgendas(this.rng);
+    this.world.s.fit = true; // policies pay off according to the situation (shared/world/fit.js)
     this.beginRound(0);
   }
 
@@ -217,6 +219,7 @@ export class Room {
     this.roundIndex = i;
     this.phase = 'decide';
     this.decisions = {};
+    this.world.s.roundsLeft = this.order.length - i - 1;
     this.world.startRound(this.event);
     this.deadline = this.settings.timerSec ? this.now() + this.settings.timerSec * 1000 : null;
     this.scheduleTimer();
@@ -285,6 +288,8 @@ export class Room {
    * policies (other countries hold course), so the difference is the policies' own effect.
    */
   preview(playerId, rawActions) {
+    // Forecasts are hidden in play: players read the situation, and the reveal explains the result.
+    if (this.world.s.fit) throw new GameError('Forecasts are hidden. Read the situation and make the call.');
     if (this.phase !== 'decide') throw new GameError('Previews are only available while deciding.');
     const p = this.players.get(playerId);
     if (!p?.country) throw new GameError('Pick a country first.');
@@ -357,13 +362,19 @@ export class Room {
         control[c] = 'idle';
       } else {
         const { actions: list, profileMove, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
-        actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
+        actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(this.rng) } : a));
         control[c] = 'ai';
         if (profileMove) profileMoves.push(profileMove);
         if (deliberation) deliberations.push({ country: c, ...deliberation });
       }
     }
+    const why = this.explain(actions, event, humans);
     const report = this.world.resolveRound(actions, event);
+    for (const [c, x] of Object.entries(why)) {
+      x.mine = (report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good }));
+      x.actual = Math.round((report.after[c].score - report.before[c].score) * 10) / 10;
+    }
+    report.why = why;
     report.control = control;
     report.profileMoves = profileMoves;
     report.deliberations = deliberations;
@@ -373,6 +384,41 @@ export class Room {
     this.reports.push({ round: report.round, event: event.id, headlines: report.headlines, profileMoves, control, actions: stripOps(actions) });
     this.phase = 'resolve';
     this.touch();
+  }
+
+  /**
+   * After the reveal: what each response card would have scored for each human country,
+   * against what everyone else actually played. Run before the real round resolves.
+   */
+  explain(actions, event, humans) {
+    const out = {};
+    if (!event?.dilemma) return out;
+    for (const c of humans) {
+      const played = actions[c] ?? [];
+      const rival = mainRival(this.world, c);
+      const opFor = (type) => played.find((a) => a.type === type)?.op ?? DEFAULT_OP;
+      const base = this.world.metrics(c).score;
+      const cards = event.dilemma.options.map((o) => {
+        const own = [];
+        for (const raw of o.actions) {
+          try {
+            const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
+            own.push(opKind(a.type) ? { ...a, op: opFor(a.type) } : a);
+          } catch {
+            /* not open to this country */
+          }
+        }
+        const sim = this.world.clone();
+        const r = sim.resolveRound({ ...actions, [c]: own }, event);
+        return {
+          label: o.label, tag: o.tag,
+          score: Math.round((r.after[c].score - base) * 10) / 10,
+          reasons: (r.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })),
+        };
+      });
+      out[c] = { played: cardIndex(event, played), cards };
+    }
+    return out;
   }
 
   next(playerId) {
@@ -530,7 +576,12 @@ export class Room {
       const d = this.decisions[myCountry];
       snap.myDecision = d ? { actions: d.actions, lockedBy: d.lockedBy, ops: d.ops } : null;
     }
-    if (this.phase === 'decide' && myCountry) snap.matrix = this.matrixFor(myCountry);
+    if (this.phase === 'decide' && myCountry) {
+      snap.matrix = this.matrixFor(myCountry);
+      // The clues every leader (human or virtual) reads before choosing.
+      const sit = situation(this.world, myCountry, this.event);
+      snap.situation = { ...sit, rival: mainRival(this.world, myCountry) };
+    }
     if (started) {
       snap.pressures = this.pressures();
       const a = myCountry && this.agendas ? getAgenda(myCountry, this.agendas[myCountry]) : null;
@@ -542,6 +593,7 @@ export class Room {
         round: r.round, event: r.event, headlines: r.headlines, adjustments: r.adjustments,
         before: r.before, after: r.after, control: r.control, profileMoves: r.profileMoves,
         deliberations: r.deliberations ?? [], opResults: r.opResults ?? {},
+        why: myCountry ? r.why?.[myCountry] ?? null : null,
         statusBefore: myCountry ? r.beforeStatus[myCountry] : r.beforeStatus.US,
       };
       snap.reports = this.reports.map((x) => ({ round: x.round, event: x.event, headlines: x.headlines }));

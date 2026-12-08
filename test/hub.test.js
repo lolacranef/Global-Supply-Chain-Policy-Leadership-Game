@@ -31,8 +31,8 @@ test('hub routes create, join and play between connections', () => {
   assert.equal(b.last('state').state.phase, 'decide', 'EU owes an ownership trace');
   const sent = b.inbox.length;
   la.message({ type: 'preview', key: 'k1', actions: [{ type: 'audit', chain: 'magnet' }] });
-  assert.equal(a.last('preview').key, 'k1');
-  assert.equal(b.inbox.length, sent, 'previews are private and do not broadcast');
+  assert.match(a.last('error').message, /hidden/, 'forecasts are hidden in play');
+  assert.equal(b.inbox.length, sent, 'and the refusal is private');
   la.message({ type: 'op', index: 1, score: 0.9 });
   assert.equal(b.last('state').state.phase, 'resolve');
 

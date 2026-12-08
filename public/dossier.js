@@ -103,7 +103,7 @@ export function dossier(cid, ctx = {}) {
         h('h4', {}, 'Decision patterns', h('span', { class: 'muted small' }, ' · share of first moves across the profile’s scenarios')),
         h('div', { class: 'dbars' }, behaviorMix(leader).slice(0, 6).map(([p, v]) => bar(p, v, 0.35, '', true))),
         persona ? h('h4', {}, 'How the virtual leader decides') : null,
-        persona ? h('p', { class: 'small' }, 'Each round it simulates every shortlisted plan across many possible futures (rivals’ likely moves, retaliation, enforcement luck), scores them with the weights below, then picks with probability rising with the expected payoff.') : null,
+        persona ? h('p', { class: 'small' }, 'It plays by your rules: each round it reads the same clues you see (disruptions, stockpiles, trust, the club, the treasury, the rounds left), weighs them with the priorities below, and picks one of the same response cards. It can misjudge, can’t see forecasts or anyone’s moves, and its operations succeed unevenly, like a person’s.') : null,
         persona ? h('div', { class: 'dbars' }, Object.entries(persona.weights).map(([k, v]) => bar(METRIC_LABELS[k], v, 2, 'w'))) : null,
         persona ? h('div', { class: 'leanings' },
           h('div', {}, h('b', {}, 'Favors '), Object.entries(persona.affinity).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(([k]) => h('span', { class: 'chip good' }, ACTION_LABEL[k] ?? k))),
