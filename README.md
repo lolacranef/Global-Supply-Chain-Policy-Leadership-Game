@@ -27,7 +27,7 @@ Every step stays clickable if you want to jump around.
 
 **Territories.** Each crisis also deals a territory card: a maritime chokepoint (Bab-el-Mandeb, Malacca, the Taiwan Strait, Panama, Hormuz) or a mineral region (Congo's copper-cobalt belt, Greenland, Kachin, the Lithium Triangle, Sulawesi nickel). Take it **by deal** (cheaper, smaller bonus) or **by force** (bigger bonus, an ethics hit, sharper political risk, and the only way to take one someone else holds). Only one country holds each territory. The card shows its bonus each round you hold it, its real-world weather and political risks (such as Houthi attacks on Red Sea shipping, the 2023 Panama Canal drought or Indonesia's nickel export ban), and whether it goes against a real-world ally's interests. An objecting ally pushes back every round you hold it, and the card does not say how much that costs, so a grab can lose more than it gains. A territory move is your whole turn.
 
-**Fair virtual leaders.** Computer-run countries play by the same rules: they read the same clues, choose from the same cards (territory included), cannot see forecasts or anyone's moves, misjudge like people do, and score their operations unevenly. They pick the best card about half the time, against a third for random picks.
+**Fair virtual leaders, equal chances.** Computer-run countries choose from the same cards (territory included) and score their operations unevenly, like people. Each leader's style shapes its first instinct, but every virtual leader then plays its hand at the same skill level (about an attentive human's), so no seat has an edge. In 300 all-computer games every seat wins 11–18% of the time, against an even 14.3% (`npm run sim:world`).
 
 **You are the leader.** Your codename leads your country's cabinet, and the game keeps you at the center:
 
@@ -95,14 +95,11 @@ The overall score is the average of the four.
 
 ### Winning: the Leadership rating
 
-One leader wins. The Leadership rating weighs:
+Only moves score. Each round, your move is replayed against every other move in your hand (the three response cards and any open territory move), given what everyone else actually did, and ranked: the best move earns **+3**, the worst **−3**, the rest evenly between. The Leadership rating is the sum of your rounds. Seats level on rating and best calls share the place.
 
-| Part | Weight | Measures |
-| --- | --- | --- |
-| Short term | 40% | Average change in Prosperity and Supply security across rounds: crisis management |
-| Long term | 40% | Progress in Transparency, Ethics, supply Resilience and Prosperity as a share of the room each had to improve, so strong and weak starting positions compete fairly |
-| Efficiency | 20% | Overall improvement per unit of policy cost |
-| Secret agenda | +6 | Each country draws a hidden goal at the start, such as "finish with the highest Ethics" or "end with trust of 70 or more with Mexico" |
+Real-world implications decide *which* card is best: the crisis, your supply chains, who holds which territory. They never score on their own, so a crisis in your region, a weak starting position or a volatile economy can't cost you (or win you) the game. Country scores, the score race and the world outcome are shown as context only.
+
+Each country also draws a **secret agenda**, such as "finish with the highest Ethics". It's a strategic goal to steer by, not scored.
 
 The final screen also names the **world outcome**, for example Traceable Trade, Fortress Blocs, Trade-War Spiral, Race to the Bottom or Managed Interdependence.
 

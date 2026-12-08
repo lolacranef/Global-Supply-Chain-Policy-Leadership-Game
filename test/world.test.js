@@ -327,3 +327,23 @@ test('every leader is a full profile wired into the game', () => {
     for (const id of linked) assert.ok(l.scenarios.some((s) => s.id === id), `${l.id}: ${id} exists`);
   }
 });
+
+test('equal chances: rank-only judgment and the same bot skill for every seat', async () => {
+  const { judgmentPoints } = await import('../shared/world/scoring.js');
+  const { fairBotPicks, handScores } = await import('../shared/world/judge.js');
+  // Only the rank in the hand counts, not how big the swings are.
+  assert.equal(judgmentPoints(9, [9, 1, -2, -8]), 3);
+  assert.equal(judgmentPoints(0.1, [0.4, 0.3, 0.2, 0.1]), -3);
+  assert.equal(judgmentPoints(5, [5, 5, 1]), judgmentPoints(5, [5, 5, -40]), 'size of the gap never matters');
+  // Every bot's draw is a fixed curve over its own hand's ranks.
+  const w = new World();
+  const e = EVENTS[0];
+  w.startRound(e);
+  const actions = Object.fromEntries(COUNTRY_IDS.map((c) => [c, chooseAI(w, c, e, mulberry32(3)).actions]));
+  const picks = fairBotPicks(w, actions, e, COUNTRY_IDS, mulberry32(4));
+  for (const c of COUNTRY_IDS) {
+    const final = { ...actions, ...Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p.actions])) };
+    const { cards } = handScores(w, final, e, c);
+    assert.ok(picks[c].choice >= 0 && picks[c].choice < cards.length, `${c} plays a card from its hand`);
+  }
+});

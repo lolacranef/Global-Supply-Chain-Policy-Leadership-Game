@@ -1,40 +1,27 @@
-// Leadership rating: how well each leader chose, plus how effectively they governed.
+// Leadership rating: how well each leader chose. Nothing else scores.
 //
-//   Judgment    (full)  Each round, the move you made against the other moves in your hand, given
-//                       what everyone else actually did: best card about +5, worst about -5. It is
-//                       the same yardstick for every seat, so a crisis that happens to hit your region
-//                       or a weak starting position can't bury a leader who played well.
-//   Outcomes    (60%)   The composite below, which measures what actually happened to the country:
-//   Short term  (40%)  Crisis management: the average change in Prosperity and Supply
-//                      security across every round, so early pain counts even if it heals.
-//   Long term   (40%)  Strategic position at the end: progress in Transparency, Ethics,
-//                      supply-chain Resilience (diversification) and Prosperity, each as the
-//                      share of the room to improve that was achieved (or of the level lost).
-//   Efficiency  (20%)  Overall improvement per unit of policy cost: results, not spending.
-//   Agenda      (+6)   Bonus for meeting the country's secret national agenda.
-//
-// Countries start in different places, so every component is measured as change.
+//   Each round every seat's move is replayed against the other moves in its hand (the three
+//   response cards and the open territory moves), given what everyone else actually did
+//   (shared/world/judge.js), and ranked: the best move in the hand earns +3, the worst -3, the
+//   rest evenly between. Only the rank counts, never the size of the swing, so every seat plays
+//   for the same points: a crisis in your region, a weak starting hand or a volatile economy can't
+//   cost (or win) you the game. Real-world events decide which card is best; they never score.
+//   Seats level on points and best calls share the place.
 
 import { COUNTRY_IDS } from './data.js';
 
-export const WEIGHTS = { short: 0.4, long: 0.4, efficiency: 0.2 };
-/** Share of the outcomes composite in the rating; judgment counts in full. */
-export const OUTCOME_SHARE = 0.6;
 
 /**
- * Judgment points for one round: where the move landed between the worst and best options in the hand
- * (all scored against what everyone else actually did), centred on the middle option.
+ * Judgment points for one round: the move's rank in the hand (all options scored against what
+ * everyone else actually did). Best +3, worst -3, evenly spaced between; tied options share points.
  */
 export function judgmentPoints(actual, optionScores) {
-  if (!optionScores.length) return 0;
-  const lo = Math.min(...optionScores);
-  const hi = Math.max(...optionScores);
-  // Centred on the middle option, so an average pick scores about zero.
-  const sorted = [...optionScores].sort((a, b) => a - b);
-  const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
-  return Math.round(Math.max(-6, Math.min(6, (10 * (actual - mid)) / Math.max(3, hi - lo))) * 10) / 10;
+  const n = optionScores.length;
+  if (n < 2) return 0;
+  const better = optionScores.filter((x) => x > actual + 0.05).length;
+  const worse = optionScores.filter((x) => x < actual - 0.05).length;
+  return Math.round(((3 * (worse - better)) / (n - 1)) * 10) / 10;
 }
-export const AGENDA_BONUS = 6;
 const r1 = (v) => Math.round(v * 10) / 10;
 
 /**
@@ -47,25 +34,21 @@ export function leadershipRatings(s, agendaMet = {}) {
   const end = hist[hist.length - 1].metrics;
   const rounds = hist.slice(1);
   return COUNTRY_IDS.map((c) => {
+    // The rating: judgment only. Every point comes from a choice the leader made.
+    const judgment = rounds.reduce((a, x) => a + (x.judgment?.[c] ?? 0), 0);
+    const bestCalls = rounds.filter((x) => x.best?.[c]).length;
+    // Country outcomes, shown for context only: they depend on events and starting positions
+    // a leader can't control, so they never decide the winner.
     const s0 = start[c];
+    const e = end[c];
     const short = rounds.length
       ? rounds.reduce((a, x) => a + ((x.metrics[c].prosperity - s0.prosperity) + (x.metrics[c].security - s0.security)) / 2, 0) / rounds.length
       : 0;
-    const e = end[c];
-    // Share of the available headroom gained (or of the existing level lost), so a
-    // country that starts near the top isn't penalized for having less room to grow.
-    const progress = (a, b) => (b >= a ? (b - a) / Math.max(10, 100 - a) : (b - a) / Math.max(10, a));
-    const long = 50 * (progress(s0.transparency, e.transparency) + progress(s0.ethics, e.ethics)
-      + progress(s0.resilience ?? 0, e.resilience ?? 0) + progress(s0.prosperity, e.prosperity)) / 4;
     const gain = e.score - s0.score;
-    const spent = s.spent?.[c] ?? 0;
-    const efficiency = gain / (1 + spent / 12);
-    const agenda = agendaMet[c] ? AGENDA_BONUS : 0;
-    const judgment = rounds.reduce((a, x) => a + (x.judgment?.[c] ?? 0), 0);
-    const outcomes = WEIGHTS.short * short + WEIGHTS.long * long + WEIGHTS.efficiency * efficiency;
-    const total = judgment + OUTCOME_SHARE * outcomes + agenda;
-    return { country: c, judgment: r1(judgment), short: r1(short), long: r1(long), efficiency: r1(efficiency), outcomes: r1(outcomes), spent, agenda, total: r1(total), gain: r1(gain) };
-  }).sort((a, b) => b.total - a.total);
+    return { country: c, judgment: r1(judgment), bestCalls, rounds: rounds.length, total: r1(judgment), short: r1(short), gain: r1(gain), spent: s.spent?.[c] ?? 0, agendaMet: Boolean(agendaMet[c]) };
+  })
+    .sort((a, b) => b.total - a.total || b.bestCalls - a.bestCalls)
+    .map((x, i, all) => ({ ...x, place: 1 + all.findIndex((y) => y.total === x.total && y.bestCalls === x.bestCalls) }));
 }
 
 /** The state of the world at the end of the game, as one of six outcomes. */

@@ -5,6 +5,7 @@
 //   npm run sim:world -- --games 400 --sims 0          # fast heuristic leaders
 //   npm run sim:world -- --games 100 --rounds 10 --seed 7
 
+import { judgeRound, fairBotPicks } from '../shared/world/judge.js';
 import { World, METRICS } from '../shared/world/sim.js';
 import { EVENTS } from '../shared/world/events.js';
 import { chooseAI, candidatePool, AI_CONFIG } from '../shared/world/ai.js';
@@ -22,7 +23,7 @@ const ROUNDS = Math.min(EVENTS.length, Number(args.rounds) || 8);
 if (args.sims != null) AI_CONFIG.sims = Number(args.sims);
 const rng = args.seed ? mulberry32(Number(args.seed)) : Math.random;
 
-const zero = () => ({ start: 0, end: 0, short: 0, long: 0, efficiency: 0, total: 0, agenda: 0, wins: 0, ...Object.fromEntries(METRICS.map((m) => [m, 0])) });
+const zero = () => ({ start: 0, end: 0, short: 0, best: 0, total: 0, agenda: 0, wins: 0, ...Object.fromEntries(METRICS.map((m) => [m, 0])) });
 const sum = Object.fromEntries(COUNTRY_IDS.map((c) => [c, zero()]));
 const actionCount = {};
 const usMoves = {};
@@ -45,7 +46,13 @@ for (let g = 0; g < GAMES; g++) {
       for (const a of list) actionCount[a.type] = (actionCount[a.type] || 0) + 1;
       if (profileMove) usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] = (usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] || 0) + 1;
     }
-    w.resolveRound(actions, event);
+    const picks = fairBotPicks(w, actions, event, COUNTRY_IDS, rng);
+    for (const [c, p] of Object.entries(picks)) {
+      for (const a of actions[c]) actionCount[a.type] -= 1;
+      actions[c] = p.actions.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
+      for (const a of actions[c]) actionCount[a.type] = (actionCount[a.type] || 0) + 1;
+    }
+    judgeRound(w, actions, event);
   }
   const end = w.allMetrics();
   const ag = evaluateAgendas(w, agendas);
@@ -55,17 +62,17 @@ for (let g = 0; g < GAMES; g++) {
     agendaRate[`${c} ${a.id}`][1] += 1;
   }
   const ratings = leadershipRatings(w.s, Object.fromEntries(Object.entries(ag).map(([c, a]) => [c, a.met])));
-  sum[ratings[0].country].wins++;
+  const top = ratings.filter((x) => x.place === 1);
+  for (const x of top) sum[x.country].wins += 1 / top.length;
   for (const rt of ratings) {
     const s = sum[rt.country];
     s.start += start[rt.country].score;
     s.end += end[rt.country].score;
     for (const m of METRICS) s[m] += end[rt.country][m];
     s.short += rt.short;
-    s.long += rt.long;
-    s.efficiency += rt.efficiency;
+    s.best += rt.bestCalls;
     s.total += rt.total;
-    s.agenda += rt.agenda ? 1 : 0;
+    s.agenda += rt.agendaMet ? 1 : 0;
   }
   const o = worldOutcome(w.s);
   outcomes[o.title] = (outcomes[o.title] || 0) + 1;
@@ -73,11 +80,11 @@ for (let g = 0; g < GAMES; g++) {
 
 const f = (x) => (x / GAMES).toFixed(1);
 console.log(`# ${GAMES} all-computer games, ${ROUNDS} rounds, ${AI_CONFIG.sims} simulated futures per plan (${((Date.now() - t0) / 1000).toFixed(0)}s)\n`);
-console.log('| Country | Score change | Short term | Long term | Efficiency | Agenda met | Rating | Wins |');
-console.log('| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
+console.log('| Country | Score change (not scored) | Best calls | Agenda met | Judgment rating | Wins |');
+console.log('| --- | ---: | ---: | ---: | ---: | ---: |');
 for (const c of COUNTRY_IDS) {
   const s = sum[c];
-  console.log(`| ${c} | ${((s.end - s.start) / GAMES).toFixed(1)} | ${f(s.short)} | ${f(s.long)} | ${f(s.efficiency)} | ${((s.agenda / GAMES) * 100).toFixed(0)}% | ${f(s.total)} | ${((s.wins / GAMES) * 100).toFixed(0)}% |`);
+  console.log(`| ${c} | ${((s.end - s.start) / GAMES).toFixed(1)} | ${f(s.best)} of ${ROUNDS} | ${((s.agenda / GAMES) * 100).toFixed(0)}% | ${f(s.total)} | ${((s.wins / GAMES) * 100).toFixed(0)}% |`);
 }
 console.log('\n## End state\n');
 console.log('| Country | Prosperity | Security | Transparency | Ethics |');

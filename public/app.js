@@ -695,14 +695,14 @@ function renderLobby() {
 function howJudged() {
   return h('div', { class: 'panel stack small' },
     h('h3', {}, 'How the winner is decided'),
-    h('p', {}, 'One leader wins on a ', h('b', {}, 'Leadership rating'), ': judgment, plus 60% of outcomes.'),
+    h('p', {}, 'Only your moves score. Every seat has the same chance to win.'),
     h('ul', { class: 'dlist' },
-      h('li', {}, h('b', {}, 'Judgment: '), 'each round, the move you made against the other cards in your hand, given what everyone actually did. The best card earns about +5 and the worst about −5. Every seat is judged the same way, so a crisis in your region can’t bury a good call.'),
-      h('li', {}, h('b', {}, 'Short term (40% of outcomes): '), 'crisis management. Average change in Prosperity and Supply security across every round.'),
-      h('li', {}, h('b', {}, 'Long term (40% of outcomes): '), 'progress in Transparency, Ethics, supply Resilience and Prosperity, measured as a share of the room each had to improve (so strong and weak starting positions compete fairly).'),
-      h('li', {}, h('b', {}, 'Efficiency (20% of outcomes): '), 'improvement per unit of policy cost.'),
-      h('li', {}, h('b', {}, 'Secret agenda: '), '+6 if you meet your national objective.')),
-    h('p', { class: 'muted' }, 'Everything is measured as change, so every country can win from where it starts.'));
+      h('li', {}, h('b', {}, 'Each round: '), 'your move is replayed against every other move in your hand, given what everyone else actually did, and ranked. The best move earns +3, the worst −3, the rest evenly between.'),
+      h('li', {}, h('b', {}, 'Real-world implications decide which card is best: '), 'the crisis, your supply chains, who holds what. They never score on their own, so a crisis in your region, a weak starting hand or a volatile economy can’t cost you the game.'),
+      h('li', {}, h('b', {}, 'Leadership rating: '), 'the sum of your rounds. Seats level on rating and best calls share the place.'),
+      h('li', {}, h('b', {}, 'Virtual leaders: '), 'every one plays its hand with the same skill, about an attentive human’s, whatever its personality or region.'),
+      h('li', {}, h('b', {}, 'Secret agenda: '), 'a strategic goal to steer by. Not scored.')),
+    h('p', { class: 'muted' }, 'Country scores and the world outcome show what your choices did. They’re context, not points.'));
 }
 
 // ---------- intel briefing (opens each round) ----------
@@ -1031,7 +1031,7 @@ function leaderHud(c, timer) {
   const me = countryOf(c);
   const m = state.world.metrics[c];
   const rows = currentRatings();
-  const rank = rows.findIndex((x) => x.country === c) + 1;
+  const rank = placeOf(rows, c);
   const d = doctrineFor(c);
   return h('div', { class: 'leader-hud', style: `--cc:${me.color}` },
     holo(me, me.leader?.name, 'lg', { you: true }),
@@ -1052,7 +1052,7 @@ function missionBar(c, timer) {
   if (c) return leaderHud(c, timer);
   const m = c ? state.world.metrics[c] : null;
   const rows = c ? currentRatings() : [];
-  const rank = c ? rows.findIndex((x) => x.country === c) + 1 : 0;
+  const rank = c ? placeOf(rows, c) : 0;
   const me = c ? countryOf(c) : null;
   return h('div', { class: 'mission-bar', style: me ? `--cc:${me.color}` : '' },
     h('div', { class: 'mb-event' },
@@ -1536,9 +1536,9 @@ function deliberationCard(d) {
         h('strong', {}, o.text.join(' + ')),
         h('div', {}, 'How the leader read the clues (it can misjudge, like anyone):'),
         ...['prosperity', 'security', 'transparency', 'ethics'].map((m) => h('div', { class: 'tip-row' }, h('span', {}, METRIC_LABELS[m]), h('b', {}, fmt(o.d[m])))),
-        h('div', { class: 'tip-muted' }, 'Judgment = its read of the situation, weighted by persona, plus its leanings.'),
+        h('div', { class: 'tip-muted' }, 'Its first read of the situation plus its leanings. The final pick uses the same skill as every other seat.'),
       ])))),
-    h('div', { class: 'small muted' }, 'Bars: chance of choosing each card. Number: how good it looked to this leader.'));
+    h('div', { class: 'small muted' }, 'Bars: how strongly this leader’s instincts pulled toward each card. Highlighted: what it played after weighing the hand like every other seat.'));
 }
 
 function renderResolve() {
@@ -1579,7 +1579,7 @@ function renderResolve() {
     : h('span', { class: 'muted small' }, 'Waiting for the host to continue…');
   const minds = [...(r.deliberations?.length ? [h('div', { class: 'panel stack' },
     h('div', {}, h('div', { class: 'eyebrow' }, icon('dice', 14), ' Inside the virtual leaders’ heads'), h('h3', {}, 'Monte Carlo deliberations')),
-    h('p', { class: 'small muted' }, 'Virtual leaders play fair: they see the same clues you do, choose from the same cards, can’t see the forecasts or anyone’s moves, and run operations with uneven results, just like a person.'),
+    h('p', { class: 'small muted' }, 'Virtual leaders play fair: they choose from the same cards, run operations with uneven results like a person, and every one plays its hand at the same skill level, so no seat has an edge.'),
     h('div', { class: 'delib-grid' }, r.deliberations.map(deliberationCard)))] : []), ...profile];
   const steps = [
     { id: 'world', label: 'Reveal',
@@ -1638,7 +1638,7 @@ function renderResolve() {
   if (c && ui.cheered !== cheerKey) {
     ui.cheered = cheerKey;
     const rows = currentRatings();
-    const nowRank = rows.findIndex((x) => x.country === c) + 1;
+    const nowRank = placeOf(rows, c);
     const climbed = prevRanks && prevRanks[c] > nowRank;
     const medal = ['score', 'ethics', 'security', 'transparency'].some((m) => {
       const ids = state.countries.map((x) => x.id);
@@ -1682,7 +1682,7 @@ function whyPanel(why) {
 /** Results narration: your rank, what hit you hardest, any medal. */
 function resultBeats(c, r, prevRanks) {
   const rows = currentRatings();
-  const rank = rows.findIndex((x) => x.country === c) + 1;
+  const rank = placeOf(rows, c);
   const before = prevRanks?.[c];
   const moved = before ? before - rank : 0;
   const m = state.world.metrics[c];
@@ -1707,7 +1707,7 @@ function boardBeats(c) {
   return [
     { big: `${lead.name} leads.`, small: `Rating ${fmt(rows[0].total)}.`, graphic: holo(lead, lead.leader?.name, 'xl'), tone: 'good' },
     i > 0 ? { big: `You are ${(rows[0].total - rows[i].total).toFixed(1)} points behind.`, small: `${state.totalRounds - state.round - 1} rounds left to close it.`, graphic: bigNum((rows[0].total - rows[i].total).toFixed(1), 'warn'), tone: 'warn' } : null,
-    i === 0 ? { big: 'Stay on top.', small: `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
+    i === 0 ? { big: 'Stay on top.', small: rows[1].total === rows[0].total ? 'You share the lead.' : `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
   ].filter(Boolean);
 }
 
@@ -1741,7 +1741,7 @@ function previousRanks() {
   const hist = state.world.history;
   if (hist.length < 3) return null;
   const rows = leadershipRatings({ history: hist.slice(0, -1), spent: state.world.spent ?? {} }, {});
-  return Object.fromEntries(rows.map((x, i) => [x.country, i + 1]));
+  return Object.fromEntries(rows.map((x, i) => [x.country, x.place ?? i + 1]));
 }
 
 function moveBadge(now, before) {
@@ -1792,6 +1792,12 @@ function medalsRow(r) {
 }
 
 /** Provisional (or final) Leadership ratings, computed from the public history. */
+/** A seat's place in the standings; seats level on points and best calls share a place. */
+function placeOf(rows, c) {
+  const i = rows.findIndex((x) => x.country === c);
+  return i < 0 ? 0 : rows[i].place ?? i + 1;
+}
+
 function currentRatings() {
   if (state.final?.ratings) return state.final.ratings;
   return leadershipRatings({ history: state.world.history, spent: state.world.spent ?? {} }, {});
@@ -1801,16 +1807,12 @@ function ratingTable(compact, prevRanks = null) {
   const rows = currentRatings();
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.total)));
   return h('table', { class: 'standings' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Leader'), h('th', { class: 'num', title: 'Judgment: your moves against the other cards in your hand' }, 'Judgment'), compact ? null : h('th', { class: 'num' }, 'Short'), compact ? null : h('th', { class: 'num' }, 'Long'), compact ? null : h('th', { class: 'num' }, 'Effic.'), compact ? null : h('th', { class: 'num' }, 'Agenda'), h('th', { class: 'num' }, 'Rating'))),
+    h('thead', {}, h('tr', {}, h('th', {}, 'Leader'), h('th', { class: 'num', title: 'Rounds where you played the best move in your hand' }, 'Best calls'), h('th', { class: 'num', title: 'Each round: your move ranked against the other moves in your hand (best +3, worst −3)' }, 'Rating'))),
     h('tbody', {}, rows.map((x, k) => {
       const cc = countryOf(x.country);
       return h('tr', { class: x.country === myCountry() ? 'me' : '' },
-        h('td', {}, h('span', { class: 'rank mono' }, k + 1), prevRanks ? moveBadge(k + 1, prevRanks[x.country]) : null, ' ', avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
-        h('td', { class: 'num' }, fmt(x.judgment ?? 0)),
-        compact ? null : h('td', { class: 'num' }, fmt(x.short)),
-        compact ? null : h('td', { class: 'num' }, fmt(x.long)),
-        compact ? null : h('td', { class: 'num' }, fmt(x.efficiency)),
-        compact ? null : h('td', { class: 'num' }, x.agenda ? `+${x.agenda}` : '–'),
+        h('td', {}, h('span', { class: 'rank mono' }, x.place ?? k + 1), prevRanks ? moveBadge(x.place ?? k + 1, prevRanks[x.country]) : null, ' ', avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
+        h('td', { class: 'num' }, `${x.bestCalls ?? 0}/${x.rounds ?? 0}`),
         h('td', { class: 'num' }, h('span', { class: 'rt-bar' }, h('i', { style: `width:${Math.max(0, (x.total / max) * 100)}%;background:${cc.color}` })), h('b', {}, fmt(x.total))));
     })));
 }
@@ -1821,15 +1823,16 @@ function renderFinal() {
   const hist = state.world.history;
   const start = hist[0].metrics;
   const win = f.ratings[0];
+  const co = f.ratings.filter((x) => (x.place ?? 1) === 1);
+  const winLine = co.length > 1 ? `${co.map((x) => countryOf(x.country).short).join(' & ')} share the win` : `${countryOf(win.country).short} wins`;
   const wc = countryOf(win.country);
   const series = state.countries.map((c) => ({
     id: c.id, name: c.short, color: c.color, emphasis: c.control === 'human',
     values: hist.map((x) => Math.round((x.metrics[c.id].score - start[c.id].score) * 10) / 10),
   }));
   const c = myCountry();
-  const comp = (label, v, w) => h('div', { class: 'comp' }, h('span', { class: 'muted small' }, `${label}${w ? ` · ${Math.round(w * 100)}%` : ''}`), h('b', { class: 'mono' }, fmt(v)));
   const o = f.outcome;
-  if (c && f.ratings[0].country === c && ui.cheered !== `final:${state.code}`) {
+  if (c && co.some((x) => x.country === c) && ui.cheered !== `final:${state.code}`) {
     ui.cheered = `final:${state.code}`;
     setTimeout(() => confetti(), 1900);
   }
@@ -1843,10 +1846,10 @@ function renderFinal() {
   const steps = [
     { id: 'winner', label: 'The winner',
       render: () => h('div', { class: 'stack' },
-        h('div', { class: 'game-over', style: `--cc:${wc.color}` }, h('span', {}, 'Game over'), h('b', {}, `${wc.short} wins`), state.you?.isHost ? h('button', { class: 'primary big', onclick: () => restartGame(false) }, '↻ Play again') : null),
+        h('div', { class: 'game-over', style: `--cc:${wc.color}` }, h('span', {}, 'Game over'), h('b', {}, winLine), state.you?.isHost ? h('button', { class: 'primary big', onclick: () => restartGame(false) }, '↻ Play again') : null),
         narrator([
-          { big: `${wc.leader?.name ?? wc.name} wins.`, small: `${wc.name} · Leadership rating ${fmt(win.total)}.`, graphic: holo(wc, wc.leader?.name, 'xl'), tone: 'good' },
-          c ? (() => { const k = f.ratings.findIndex((x) => x.country === c) + 1; return { big: k === 1 ? 'That’s you. You won.' : `You finished #${k} of ${f.ratings.length}.`, small: `Your doctrine: ${doctrineFor(c).title}.`, graphic: bigNum(`#${k}`, k === 1 ? 'good' : k <= 3 ? 'warn' : 'bad'), tone: k === 1 ? 'good' : 'warn' }; })() : null,
+          { big: co.length > 1 ? `${winLine}.` : `${wc.leader?.name ?? wc.name} wins.`, small: `${co.length > 1 ? 'Tied on rating and best calls' : wc.name} · Leadership rating ${fmt(win.total)}.`, graphic: holo(wc, wc.leader?.name, 'xl'), tone: 'good' },
+          c ? (() => { const k = placeOf(f.ratings, c); return { big: k === 1 ? (co.length > 1 ? 'That’s you. You share the win.' : 'That’s you. You won.') : `You finished #${k} of ${f.ratings.length}.`, small: `Your doctrine: ${doctrineFor(c).title}.`, graphic: bigNum(`#${k}`, k === 1 ? 'good' : k <= 3 ? 'warn' : 'bad'), tone: k === 1 ? 'good' : 'warn' }; })() : null,
           { big: o.title, small: firstSentence(o.text), graphic: orb('globe', 'info') },
         ].filter(Boolean), { key: `final:${state.code}` }),
         h('section', { class: 'winner', style: `--cc:${wc.color}` },
@@ -1857,8 +1860,8 @@ function renderFinal() {
               h('h1', {}, wc.leader?.name ?? wc.name),
               h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
               h('div', { class: 'comps' },
-                comp('Judgment', win.judgment ?? 0, 0), comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
-                comp('Efficiency', win.efficiency, f.weights.efficiency), comp('Agenda', win.agenda, 0),
+                h('div', { class: 'comp' }, h('span', { class: 'muted small' }, 'Best calls'), h('b', { class: 'mono' }, `${win.bestCalls} of ${win.rounds}`)),
+                h('div', { class: 'comp' }, h('span', { class: 'muted small' }, 'Country change (not scored)'), h('b', { class: 'mono' }, fmt(win.gain))),
                 h('div', { class: 'comp total' }, h('span', { class: 'muted small' }, 'Leadership rating'), h('b', { class: 'mono' }, fmt(win.total)))))),
           h('div', { class: 'outcome' },
             h('div', { class: 'eyebrow' }, icon('globe', 14), ' How the world ended up'),
@@ -1873,10 +1876,10 @@ function renderFinal() {
     { id: 'ratings', label: 'Ratings',
       render: () => h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership ratings'), ratingTable(false),
-          h('p', { class: 'small muted' }, 'Judgment: each round, your move against the other cards in your hand (best ≈ +5, worst ≈ −5). Outcomes count at 60%. Short term: average change in Prosperity and Supply security across rounds. Long term: progress in Transparency, Ethics, Resilience and Prosperity as a share of the room each had to improve. Efficiency: overall improvement per unit of policy cost.')),
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable())) },
+          h('p', { class: 'small muted' }, 'Each round, your move is replayed against every other move in your hand, given what everyone else actually did, and ranked: the best move earns +3, the worst −3, the rest evenly between. Only your choices score. How your country fared (the final scores) is shown for context and never decides the winner. Seats level on rating and best calls share a place.')),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Country scores (context, not scored)'), finalTable())) },
     { id: 'race', label: 'Score race',
-      render: () => h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Overall score change since the start, by round', zeroLine: true })) },
+      render: () => h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Country score change since the start (context, not scored)', zeroLine: true })) },
     { id: 'play', label: 'How they played',
       render: () => h('div', { class: 'panel stack' },
         h('div', {}, h('div', { class: 'eyebrow' }, icon('matrix', 14), ' Game theory read-out'), h('h3', {}, 'How each leader played the repeated game')),

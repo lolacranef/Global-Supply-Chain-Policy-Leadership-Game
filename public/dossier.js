@@ -150,7 +150,7 @@ export function dossier(cid, ctx = {}) {
       h('span', { class: `badge ${ready ? '' : 'pending'}` }, ready ? 'Persona: profile-driven' : 'Persona: generic')),
     ctx.agenda ? h('div', { class: 'agenda-box' }, icon('target', 18),
       h('div', {}, h('div', { class: 'eyebrow' }, 'Your secret national agenda'), h('b', {}, ctx.agenda.text),
-        h('div', { class: 'small muted' }, `Worth a +6 bonus to your Leadership rating. ${ctx.agenda.met ? 'On track right now.' : 'Not met yet.'}`))) : null,
+        h('div', { class: 'small muted' }, `A strategic goal to steer by (not scored). ${ctx.agenda.met ? 'On track right now.' : 'Not met yet.'}`))) : null,
     h('div', { class: 'd-grid' },
       h('section', {},
         h('h3', {}, 'Country position'),

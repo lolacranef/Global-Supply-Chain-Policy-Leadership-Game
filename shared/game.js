@@ -17,7 +17,8 @@ import { COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, REGIONS, TIER_LABEL, RISK_HI
 import { METRICS } from './world/sim.js';
 import { opKind, MISSED_OP, DEFAULT_OP } from './world/ops.js';
 import { drawAgendas, getAgenda, evaluateAgendas } from './world/agendas.js';
-import { leadershipRatings, worldOutcome, judgmentPoints, WEIGHTS, OUTCOME_SHARE, AGENDA_BONUS } from './world/scoring.js';
+import { leadershipRatings, worldOutcome } from './world/scoring.js';
+import { judgeRound, fairBotPicks } from './world/judge.js';
 import { payoffMatrix, strategyProfiles, mainRival } from './world/strategy.js';
 
 export const MAX_PLAYERS = 40;
@@ -366,24 +367,23 @@ export class Room {
         actions[c] = []; // a team that didn't lock in in time does nothing
         control[c] = 'idle';
       } else {
-        const { actions: list, profileMove, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
+        const { actions: list, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
         actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(this.rng) } : a));
         control[c] = 'ai';
-        if (profileMove) profileMoves.push(profileMove);
         if (deliberation) deliberations.push({ country: c, ...deliberation });
       }
     }
-    // Every seat is judged the same way: its move against the other moves in its hand.
-    const why = this.explain(actions, event, COUNTRY_IDS);
-    const report = this.world.resolveRound(actions, event);
-    const judgment = {};
-    for (const [c, x] of Object.entries(why)) {
-      x.mine = [...(report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })), ...(report.territory?.[c] ?? [])];
-      x.actual = Math.round((report.after[c].score - report.before[c].score) * 10) / 10;
-      x.judgment = judgmentPoints(x.actual, x.cards.map((k) => k.score));
-      judgment[c] = x.judgment;
+    // Leaders' styles set the provisional moves; each virtual leader then plays its hand with the
+    // same skill as every other seat, so nobody's chance of winning depends on the seat they drew.
+    const bots = COUNTRY_IDS.filter((c) => control[c] === 'ai');
+    const picks = fairBotPicks(this.world, actions, event, bots, this.rng);
+    for (const [c, p] of Object.entries(picks)) {
+      actions[c] = p.actions.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(this.rng) } : a));
+      const d = deliberations.find((x) => x.country === c);
+      if (d) d.choice = d.options.findIndex((o) => o.label === p.label);
     }
-    this.world.s.history[this.world.s.history.length - 1].judgment = judgment;
+    // Every seat is judged the same way: its move against the other moves in its hand.
+    const { why, report } = judgeRound(this.world, actions, event);
     report.why = why;
     report.control = control;
     report.profileMoves = profileMoves;
@@ -394,48 +394,6 @@ export class Room {
     this.reports.push({ round: report.round, event: event.id, headlines: report.headlines, profileMoves, control, actions: stripOps(actions) });
     this.phase = 'resolve';
     this.touch();
-  }
-
-  /**
-   * After the reveal: what each response card would have scored for each country,
-   * against what everyone else actually played. Run before the real round resolves.
-   */
-  explain(actions, event, humans) {
-    const out = {};
-    if (!event?.dilemma) return out;
-    const t = getTerritory(event.territory);
-    for (const c of humans) {
-      const played = actions[c] ?? [];
-      const rival = mainRival(this.world, c);
-      const opFor = (type) => played.find((a) => a.type === type)?.op ?? DEFAULT_OP;
-      const base = this.world.metrics(c).score;
-      const options = event.dilemma.options.map((o) => ({ label: o.label, tag: o.tag, raw: o.actions }));
-      const card = t ? territoryCard(t, c, this.world.s.territories) : null;
-      for (const m of card?.modes ?? []) {
-        if (m.open) options.push({ label: `${m.mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, tag: 'Territory', raw: [{ type: 'territory', territory: t.id, mode: m.mode }], territory: true });
-      }
-      const cards = options.map((o) => {
-        const own = [];
-        for (const raw of o.raw) {
-          try {
-            const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
-            own.push(opKind(a.type) ? { ...a, op: opFor(a.type) } : a);
-          } catch {
-            /* not open to this country */
-          }
-        }
-        const sim = this.world.clone();
-        const r = sim.resolveRound({ ...actions, [c]: own }, event);
-        const reasons = (r.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good }));
-        // Territory cards explain the grab and its first round; other cards skip upkeep that happens either way.
-        if (o.territory) reasons.push(...(r.territory?.[c] ?? []).filter((x) => x.why.includes(t.name)));
-        if (!reasons.length) reasons.push({ why: 'Nothing about the situation helped or hurt this response.', good: true });
-        return { label: o.label, tag: o.tag, territory: Boolean(o.territory), score: Math.round((r.after[c].score - base) * 10) / 10, reasons };
-      });
-      const ti = played[0]?.type === 'territory' ? options.findIndex((o) => o.territory && o.raw[0].mode === played[0].mode && played[0].territory === t?.id) : -1;
-      out[c] = { played: ti >= 0 ? ti : cardIndex(event, played), cards };
-    }
-    return out;
   }
 
   next(playerId) {
@@ -502,7 +460,7 @@ export class Room {
 
   // ---------- views ----------
 
-  /** Final ranking: the Leadership rating (short term, long term, efficiency, agenda). */
+  /** Final ranking: the Leadership rating, which is judgment only (see world/scoring.js). */
   leadership() {
     const agendas = evaluateAgendas(this.world, this.agendas);
     const met = Object.fromEntries(Object.entries(agendas).map(([c, a]) => [c, Boolean(a?.met)]));
@@ -512,8 +470,6 @@ export class Room {
       agendas,
       outcome: worldOutcome(this.world.s),
       strategies: strategyProfiles(this.reports.map((r) => ({ actions: r.actions ?? {} }))),
-      weights: WEIGHTS, outcomeShare: OUTCOME_SHARE,
-      agendaBonus: AGENDA_BONUS,
     };
   }
 

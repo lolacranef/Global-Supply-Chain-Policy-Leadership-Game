@@ -191,7 +191,7 @@ test('forecasts are hidden in play; the reveal explains what every card would ha
   assert.equal(why.cards[0].score, why.actual, 'the played card\'s what-if matches what really happened');
 });
 
-test('final results rank leaders on judgment plus short-term, long-term and efficiency outcomes, with secret agendas', () => {
+test('final results rank leaders on their moves alone; agendas and outcomes are context', () => {
   const { room, a, b } = setup();
   room.updateSettings(a.id, { rounds: 2, timerSec: 0 });
   room.start(a.id);
@@ -204,9 +204,13 @@ test('final results rank leaders on judgment plus short-term, long-term and effi
   const f = room.snapshotFor(b.id).final;
   assert.equal(f.ratings.length, 7);
   for (const r of f.ratings) {
-    const outcomes = f.weights.short * r.short + f.weights.long * r.long + f.weights.efficiency * r.efficiency;
-    const expect = r.judgment + f.outcomeShare * outcomes + r.agenda;
-    assert.ok(Math.abs(expect - r.total) < 0.3, `${r.country}: ${expect} vs ${r.total}`);
+    assert.equal(r.total, r.judgment, `${r.country}: only moves score`);
+    assert.ok(r.total >= -6 && r.total <= 6, 'two rounds of at most ±3');
+  }
+  assert.equal(f.ratings[0].place, 1);
+  for (let i = 1; i < 7; i++) {
+    const [p, x] = [f.ratings[i - 1], f.ratings[i]];
+    assert.equal(x.place === p.place, x.total === p.total && x.bestCalls === p.bestCalls, 'level seats share a place');
   }
   assert.ok(f.ratings[0].total >= f.ratings[6].total);
   assert.equal(Object.keys(f.agendas).length, 7);

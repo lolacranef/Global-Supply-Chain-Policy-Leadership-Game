@@ -441,7 +441,11 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
   const sit = situation(w, c, event);
   const rival = mainRival(w, c);
   const affinity = persona.adjust && meters ? persona.adjust(meters, persona.affinity) : persona.affinity;
-  const wsum = METRICS.reduce((a, m) => a + persona.weights[m], 0);
+  // Every leader reads a card's payoff on the same scale the game scores it (all four scores equally),
+  // so no seat is better or worse at the game because of its personality. Style shows in the leanings
+  // (affinity), the brakes, and the profile's own scenario moves.
+  const NEUTRAL = Object.fromEntries(METRICS.map((m) => [m, 1]));
+  const wsum = METRICS.length;
   const options = [];
   for (const o of event.dilemma.options) {
     const plan = [...fixed];
@@ -459,7 +463,7 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     const fits = policyFit(sit, c, plan.map((a) => ({ ...a, op: 0.65 })), {});
     const d = Object.fromEntries(METRICS.map((m) => [m, 0]));
     for (const f of fits) for (const [m, v] of Object.entries(f.d)) d[m] += v;
-    const read = METRICS.reduce((a, m) => a + (persona.weights[m] * d[m]) / wsum, 0);
+    const read = METRICS.reduce((a, m) => a + (NEUTRAL[m] * d[m]) / wsum, 0);
     const lean = plan.reduce((a, x) => a + (affinity[x.type] ?? 0), 0) / 2;
     options.push({ label: o.label, actions: plan, text: plan.map(describeAction), eu: JUDGMENT.cardBase + read + lean + gauss(rng) * JUDGMENT.noise, d });
   }
@@ -469,7 +473,7 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     const card = territoryCard(t, c, w.s.territories ?? {});
     for (const m of card.modes) {
       if (!m.open) continue;
-      const { value, d } = readTerritory(card, m.mode, sit, persona.weights, wsum);
+      const { value, d } = readTerritory(card, m.mode, sit, NEUTRAL, wsum);
       const lean = (affinity.territory ?? 0) + (m.mode === 'seize' ? (affinity.tariff ?? 0) / 2 - 0.5 : 0);
       options.push({ label: `${m.mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, actions: [{ type: 'territory', territory: t.id, mode: m.mode }], text: [describeAction({ type: 'territory', territory: t.id, mode: m.mode })], eu: JUDGMENT.territoryBase + value + lean + gauss(rng) * JUDGMENT.noise, d });
     }
