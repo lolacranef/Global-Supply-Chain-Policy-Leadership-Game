@@ -14,6 +14,7 @@ import { ownershipOp } from './ops/ownership.js';
 import { avatar, openDossier } from './dossier.js';
 import { getLeader } from './shared/leaders/index.js';
 import { doctrine, shiftOf, radar, holo, faceOff, roundTable, podium, signOrder, confetti } from './leader.js';
+import { narrator, orb, bigNum, effectBars } from './narrator.js';
 
 const $app = document.getElementById('app');
 const $topRight = document.getElementById('topbar-right');
@@ -408,7 +409,7 @@ function renderHome() {
         h('div', { class: 'kicker' }, h('i', { class: 'live-dot' }), 'Supply-chain intelligence · multiplayer strategy'),
         h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Supply Shock')),
         h('div', { class: 'spaced' }, 'Intelligence briefing'),
-        h('p', { class: 'hero-lead' }, 'Lead a nation through eight crises: blockades, export bans, disasters and sourcing scandals. Make the hard call, outplay rival leaders, and top the leaderboard.'),
+        h('p', { class: 'hero-lead' }, 'Lead a nation. Survive 8 supply-chain crises. Beat 6 rival leaders.'),
         h('div', { class: 'join-card' },
           h('label', { class: 'field' }, 'Codename', nameInput),
           presetCode
@@ -426,11 +427,10 @@ function renderHome() {
     h('section', { class: 'ed-section' },
       h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '01'), h('h2', {}, 'How to play')),
       h('div', { class: 'steps' },
-        step('01', 'Get the briefing', 'Each round opens with intel on a crisis: a blockade, an export ban, a disaster or a sourcing scandal.', 'intel'),
-        step('02', 'Make the call', 'Pick one of three responses, or build your own from 14 policy cards. Every option shows its projected payoff and how it shapes your doctrine. Then sign the order.', 'target'),
-        step('03', 'Face your rival', 'Everyone moves at once. Watch the moves flip over at the table, earn medals, climb the podium, and finish first after eight rounds.', 'trophy'))),
-    breaksSection(),
-    watchlistSection(),
+        step('01', 'Get the briefing', 'A crisis hits your supply chain.', 'intel'),
+        step('02', 'Make the call', 'Pick 1 of 3 responses. See the payoff first.', 'target'),
+        step('03', 'Beat your rivals', 'Everyone moves at once. Top the podium.', 'trophy'))),
+    h('details', { class: 'more background' }, h('summary', {}, 'Background: where supply chains break, and the sourcing watchlist'), breaksSection(), watchlistSection()),
     h('section', { class: 'panel map-panel' },
       h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'III · Live model'), h('h2', { class: 'map-title' }, 'Follow the supply, mine to market')), h('div', { class: 'chain-pills' }, caption)),
       stages,
@@ -527,7 +527,7 @@ document.addEventListener('pointermove', (e) => {
 function leadersStrip() {
   return h('section', { class: 'ed-section' },
     h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '00'), h('h2', {}, 'Take a seat at the table')),
-    h('p', { class: 'muted' }, 'Seven governments, one crisis at a time. Take a seat and run its cabinet: the call is yours, and so is the doctrine you build. Seats nobody takes are run by virtual leaders that simulate their options. Open a dossier to size up the competition.'),
+    h('p', { class: 'muted big-line' }, 'Pick a country. You run its cabinet. Click a card for the dossier.'),
     h('div', { class: 'seat-grid' }, COUNTRIES.map((c, i) => {
       const L = getLeader(c.leaderId);
       return h('button', { class: 'seat-card', style: `--cc:${c.color};--i:${i}`, 'data-tilt': '', onclick: () => openDossier(c.id, {}) },
@@ -694,7 +694,7 @@ function maybeShowIntel() {
   const key = `${state.code}:${state.round}`;
   if (ui.introSeen.has(key) || document.querySelector('.intel-overlay')) return;
   ui.introSeen.add(key);
-  const lines = [e.text, ...e.bullets];
+  const lines = [firstSentence(e.text), ...e.bullets];
   const typed = h('div', { class: 'intel-text' });
   const globeHost = h('div', { class: 'intel-globe' });
   const globeBox = h('div', { class: 'intel-visual' }, globeHost,
@@ -783,7 +783,6 @@ function intelCard() {
     h('div', { class: 'intel-card-body' },
       h('div', { class: 'row' }, h('span', { class: 'badge cat' }, e.category), h('span', { class: 'small muted' }, `Round ${state.round + 1} of ${state.totalRounds}`)),
       h('h2', {}, e.title),
-      h('p', { class: 'small' }, e.text),
       h('ul', { class: 'event-bullets' }, e.bullets.map((b) => h('li', {}, b)))));
 }
 
@@ -929,8 +928,9 @@ function matrixPanel() {
     h('div', { class: 'mx-legend small' },
       h('span', {}, h('i', { class: 'sw you' }), `${me.short} score change`), h('span', {}, h('i', { class: 'sw them' }), `${rv.short} score change`),
       h('span', {}, h('i', { class: 'sw nash' }), 'Nash equilibrium'), h('span', {}, h('i', { class: 'sw best' }), 'Best joint outcome')),
-    h('p', { class: 'small' }, m.advice),
-    h('p', { class: 'small muted' }, 'Payoffs: simulated change in overall score two rounds ahead, other countries holding course. Retaliation and trust carry over into later rounds.'));
+    h('details', { class: 'more' }, h('summary', {}, 'What does this mean?'),
+      h('p', { class: 'small' }, m.advice),
+      h('p', { class: 'small muted' }, 'Payoffs: simulated change in overall score two rounds ahead, other countries holding course. Retaliation and trust carry over into later rounds.')));
 }
 
 // ---------- guided flow ----------
@@ -969,7 +969,7 @@ function movesOf(cid, n = Infinity) {
 const doctrineFor = (cid, n) => doctrine(movesOf(cid, n), state.static.actions);
 
 /** Your doctrine as a card: radar, title, and what it means. */
-function doctrineCard(c, { ghostN = null, title = 'Your doctrine' } = {}) {
+function doctrineCard(c, { ghostN = null, title = 'Your doctrine', compact = false } = {}) {
   const d = doctrineFor(c);
   const ghost = ghostN != null ? doctrineFor(c, ghostN).axes : null;
   return h('section', { class: 'panel doctrine', style: `--cc:${countryOf(c).color}` },
@@ -979,7 +979,33 @@ function doctrineCard(c, { ghostN = null, title = 'Your doctrine' } = {}) {
       h('div', { class: 'doc-copy' },
         h('b', { class: 'doc-title' }, d.title),
         h('p', { class: 'small muted' }, d.text),
-        h('p', { class: 'small' }, 'Every call you make shapes who you are as a leader. Responses show which way they push you.'))));
+        compact ? null : h('p', { class: 'small' }, 'Your choices build this. Each response shows how it moves you.'))));
+}
+
+/** Briefing narration: the crisis, your worst exposure, your move. */
+function briefBeats(c) {
+  const e = state.event;
+  const top = watchItems()[0];
+  return [
+    { big: e.title, small: firstSentence(e.text), graphic: orb(e.art ?? 'warn', 'bad'), tone: 'bad' },
+    top
+      ? { big: `${top.kind}: ${top.stat} ${top.what}`, small: `${top.text} · ${chainMeta(top.chain).name}`, graphic: bigNum(top.stat, top.sev >= 3 ? 'bad' : 'warn'), tone: top.sev >= 3 ? 'bad' : 'warn' }
+      : { big: 'Your supply looks clear.', small: 'For now. Hidden tiers can still bite.', graphic: orb('check', 'good'), tone: 'good' },
+    { big: 'Your move: pick 1 of 3 responses.', small: 'Each shows its effect on your scores before you commit.', graphic: orb('target', 'info') },
+  ];
+}
+
+/** Supply narration: your weakest chain and how much of it you can see. */
+function supplyBeats() {
+  const v = viewFor();
+  const [cid, info] = Object.entries(v.chains).sort((a, b) => a[1].security - b[1].security)[0];
+  const ch = chainMeta(cid);
+  const sec = Math.round(info.security);
+  return [
+    { big: `Weakest link: ${ch.name}`, small: `Supply security ${sec} of 100 · ${Math.round(info.concentration * 100)}% from one foreign supplier.`, graphic: bigNum(String(sec), sec < 45 ? 'bad' : 'warn'), tone: sec < 45 ? 'bad' : 'warn' },
+    { big: ['You only see your direct suppliers.', 'You can see two tiers down.', 'You can see all the way to the mine.'][info.depth], small: 'Hidden tiers can hide forced labor and chokepoints.', graphic: orb('audit', info.depth === 2 ? 'good' : 'warn'), tone: info.depth === 2 ? 'good' : 'warn' },
+    { big: 'Spin the globe. Hover a pillar.', small: 'Tall pillars are big producers. Red pulses are labor-rights risks.', graphic: orb('globe', 'info') },
+  ];
 }
 
 /** Your leader on deck: portrait, codename, doctrine, scores, rank, agenda and timer. */
@@ -1029,7 +1055,10 @@ function renderDecide() {
   queueMicrotask(tickTimer);
   const locked = !!state.myDecision;
   const key = `decide:${state.code}:${state.round}`;
-  if (ui.flow.key !== key) ui.showHand = false;
+  if (ui.flow.key !== key) {
+    ui.showHand = false;
+    ui.chosenBeat = null;
+  }
   const leaders = () => h('div', { class: 'panel stack' }, h('h3', {}, 'Leaders'), leaderRoster(),
     state.you?.isHost ? h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'resolve' }) }, 'Resolve the round now (host)') : null);
   if (!c) {
@@ -1040,17 +1069,23 @@ function renderDecide() {
   }
   const steps = [
     { id: 'brief', label: 'Briefing', done: true,
-      render: () => h('div', { class: 'flow-3' }, intelCard(),
-        doctrineCard(c),
+      render: () => h('div', { class: 'stack' }, narrator(briefBeats(c), { key: `${key}:brief` }), h('div', { class: 'flow-3' }, intelCard(),
+        doctrineCard(c, { compact: true }),
         h('div', { class: 'panel stack' },
           disruptionWatch(),
-          h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)))),
+          h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c))))),
       next: h('div', { class: 'row' },
         h('button', { class: 'ghost', onclick: () => ui.flowGo('supply') }, icon('globe', 15), ' Inspect my supply chain'),
         h('button', { class: 'primary big', onclick: () => ui.flowGo('decide') }, 'Make the call →')) },
-    { id: 'supply', label: 'Supply chain', render: () => supplyPanel(null),
+    { id: 'supply', label: 'Supply chain', render: () => h('div', { class: 'stack' }, narrator(supplyBeats(), { key: `${key}:supply` }), supplyPanel(null)),
       next: h('button', { class: 'primary big', onclick: () => ui.flowGo('decide') }, 'Make the call →') },
-    { id: 'decide', label: 'Make the call', done: locked, render: () => policyDesk(c),
+    { id: 'decide', label: 'Make the call', done: locked, render: () => {
+        const n = narrator(ui.chosenBeat && !locked ? [ui.chosenBeat] : locked ? [{ big: 'Order signed.', small: 'Head to the face-off to watch your rivals.', graphic: orb('check', 'good'), tone: 'good' }] : [
+          { big: state.event?.dilemma?.q ?? 'Make the call.', small: 'Hover a response to see what it does. Click to pick one.', graphic: orb('target', 'warn'), tone: 'warn' },
+        ], { key: `${key}:decide` });
+        ui.narr = n;
+        return h('div', { class: 'stack' }, n, policyDesk(c));
+      },
       next: locked
         ? h('button', { class: 'primary', onclick: () => ui.flowGo('rivals') }, 'Watch your rivals →')
         : h('button', { class: 'primary big lock-btn', onclick: () => {
@@ -1074,8 +1109,16 @@ function renderDecide() {
             : waitingOn.length
               ? h('div', { class: 'blocker' }, h('i', { class: 'dots' }, h('b', {}), h('b', {}), h('b', {})), h('div', {}, h('b', {}, `Waiting for: ${waitingOn.map((x) => x.name).join(', ')}`), h('span', {}, state.deadline ? ' The clock will force the round if they stall.' : ' The host can force the round.')))
               : h('div', { class: 'blocker ok' }, icon('check', 18), h('div', {}, h('b', {}, 'All leaders are in.'), h('span', {}, ' Resolving the round…')));
+        const mx = state.matrix;
+        const both = mx?.cells?.[0]?.[0];
+        const coop = mx?.cells?.[1]?.[1];
         return h('div', { class: 'stack' },
           faceOff(countryOf(c), state.you?.name ?? 'You', rv, { a: doctrineFor(c).title, b: rv.control === 'human' ? 'human cabinet' : 'virtual leader · simulating' }),
+          mx ? narrator([
+            { big: `If you both escalate: you ${fmt(both.you)}, they ${fmt(both.them)}.`, small: `${mx.moves.you[0]} vs ${mx.moves.them[0]}.`, graphic: bigNum(fmt(both.you), both.you >= 0 ? 'good' : 'bad', both.you >= 0 ? 'up' : 'down'), tone: 'bad' },
+            { big: `If you both cooperate: you ${fmt(coop.you)}, they ${fmt(coop.them)}.`, small: `${mx.moves.you[1]} vs ${mx.moves.them[1]}.`, graphic: bigNum(fmt(coop.you), coop.you >= 0 ? 'good' : 'bad', coop.you >= 0 ? 'up' : 'down'), tone: 'good' },
+            { big: 'Trust is earned. Betrayal is remembered.', small: 'Retaliation carries into later rounds.', graphic: orb('matrix', 'info') },
+          ], { key: `${key}:face` }) : null,
           status,
           h('div', { class: 'flow-2' }, matrixPanel() ?? h('div'), leaders()));
       },
@@ -1093,34 +1136,42 @@ function renderDecide() {
 }
 
 /** Everything currently broken or risky in your own supply, most severe first. */
-function disruptionWatch() {
+const SHORT_M = { prosperity: 'Money', security: 'Supply', transparency: 'Visibility', ethics: 'Ethics' };
+const firstSentence = (txt = '') => (txt.match(/^.*?[.!?](\s|$)/)?.[0] ?? txt).trim();
+
+/** Everything currently broken or risky in your own supply, most severe first. */
+function watchItems() {
   const v = viewFor();
   const items = [];
-  const chainName = (id) => chainMeta(id).name;
   const pc = (x) => `${Math.round(x * 100)}%`;
   for (const n of v.nodes) {
     if (n.owner === v.country || n.share < 0.03) continue;
-    const where = `${n.label} (${n.ownerName})`;
-    if (n.status === 'controlled') items.push({ sev: 3, kind: 'Blocked', chain: n.chain, text: `${where}: cut off by export controls` });
-    else if (n.status === 'disrupted') items.push({ sev: n.a < 0.6 ? 3 : 2, kind: 'Disrupted', chain: n.chain, text: `${where}: running at ${pc(n.a)}` });
+    const where = `${n.label}, ${n.ownerName}`;
+    if (n.status === 'controlled') items.push({ sev: 3, kind: 'Cut off', chain: n.chain, stat: '0%', what: 'flowing', text: where, icon: 'exportControl' });
+    else if (n.status === 'disrupted') items.push({ sev: n.a < 0.6 ? 3 : 2, kind: 'Disrupted', chain: n.chain, stat: pc(n.a), what: 'running', text: where, icon: 'storm' });
     if (n.risk >= state.static.riskHigh && n.a > 0) {
-      if (n.status === 'leaking') items.push({ sev: 2, kind: 'Leaking', chain: n.chain, text: `${where}: your ban leaks; about ${pc(n.leak ?? 0)} still slips through` });
-      else if (n.status !== 'banned') items.push({ sev: n.flagged ? 3 : 2, kind: n.flagged ? 'Flagged' : 'Labor risk', chain: n.chain, text: `${where}: you still import from a site with ${pc(n.risk)} labor-rights risk${n.flagged ? ', now public' : ''}` });
+      if (n.status === 'leaking') items.push({ sev: 2, kind: 'Ban leaking', chain: n.chain, stat: pc(n.leak ?? 0), what: 'slips through', text: where, icon: 'forcedLaborBan' });
+      else if (n.status !== 'banned') items.push({ sev: n.flagged ? 3 : 2, kind: n.flagged ? 'Exposed' : 'Labor risk', chain: n.chain, stat: pc(n.risk), what: 'labor risk', text: where, icon: 'person' });
     }
   }
   for (const f of v.hidden) {
-    if (f.share >= 0.1) items.push({ sev: 1, kind: 'Unmapped', chain: f.chain, text: `${chainMeta(f.chain).stages[f.stage]} (${chainName(f.chain)}): ${pc(f.share)} from suppliers you can’t see` });
+    if (f.share >= 0.1) items.push({ sev: 1, kind: 'Hidden', chain: f.chain, stat: pc(f.share), what: 'unseen', text: `${chainMeta(f.chain).stages[f.stage]}, ${chainMeta(f.chain).name}`, icon: 'audit' });
   }
-  items.sort((a, b) => b.sev - a.sev);
-  const shown = items.slice(0, 6);
+  return items.sort((a, b) => b.sev - a.sev);
+}
+
+/** The top risks in your supply, as big numbers. */
+function disruptionWatch() {
+  const items = watchItems();
+  const shown = items.slice(0, 4);
   return h('div', { class: 'watch' },
-    h('div', { class: 'spread' }, h('h4', {}, 'Disruption watch'), h('span', { class: 'small muted' }, items.length ? `${items.length} issue${items.length > 1 ? 's' : ''} in your supply` : 'All clear')),
+    h('div', { class: 'spread' }, h('h4', {}, 'Your weak spots'), h('span', { class: 'small muted' }, items.length ? `${items.length} found` : 'All clear')),
     items.length
-      ? h('ul', {}, shown.map((it) => h('li', { class: `sev-${it.sev}` },
-          h('span', { class: 'w-kind' }, it.kind),
-          h('button', { class: 'linkish', title: 'Show this chain on the map', onclick: () => { ui.chain = it.chain; render(); document.querySelector('.supply-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
-            h('span', {}, icon(it.chain, 13), ' ', it.text)))))
-      : h('p', { class: 'small muted' }, 'No disruptions or high-risk sources in your visible supply. Unmapped tiers can still hide both.'),
+      ? h('ul', { class: 'watch-big' }, shown.map((it) => h('li', { class: `sev-${it.sev}` },
+          h('button', { class: 'wb', title: 'Show this chain', onclick: () => { ui.chain = it.chain; ui.flowGo?.('supply'); } },
+            h('span', { class: 'wb-stat mono' }, it.stat), h('span', { class: 'wb-what' }, it.what),
+            h('span', { class: 'wb-text' }, h('b', {}, it.kind), h('span', {}, icon(it.chain, 13), ` ${it.text}`))))))
+      : h('p', { class: 'small muted' }, 'Nothing broken that you can see.'),
     items.length > shown.length ? h('p', { class: 'small muted' }, `+${items.length - shown.length} more on the map`) : null);
 }
 
@@ -1220,25 +1271,42 @@ function policyDesk(c) {
     const scores = dilemma.options.map((o, i) => ui.previews[`dl:${key}:${i}`]?.deltas?.score);
     const best = scores.every((x) => x != null) ? scores.indexOf(Math.max(...scores)) : -1;
     fill(dilemmaBox,
-      h('div', { class: 'dl-head' }, h('div', { class: 'eyebrow' }, icon('target', 14), ' The dilemma · pick one response, then lock it in'), h('h2', {}, dilemma.q)),
       h('div', { class: 'dl-opts' }, dilemma.options.map((o, i) => {
         const pv = ui.previews[`dl:${key}:${i}`];
         const acts = optActions(o);
         const chosen = same(draft.slots, acts);
+        const beat = () => ({
+          big: pv ? `${o.label}: ${fmt(pv.deltas.score)} score` : o.label,
+          small: o.text,
+          graphic: pv ? effectBars(pv.deltas, METRIC_COLORS, SHORT_M) : orb('target'),
+          tone: pv ? (pv.deltas.score >= 0 ? 'good' : 'bad') : 'info',
+        });
         return h('button', {
           class: `dl-card${chosen ? ' chosen' : ''}`, 'data-tilt': '',
-          onclick: () => { draft.slots.splice(0, draft.slots.length, ...acts.map((x) => ({ ...x }))); ui.showHand = false; redraw(); requestPreview(); },
+          onmouseenter: () => ui.narr?.say(beat()),
+          onfocus: () => ui.narr?.say(beat()),
+          onmouseleave: () => ui.narr?.say(ui.chosenBeat),
+          onclick: () => {
+            draft.slots.splice(0, draft.slots.length, ...acts.map((x) => ({ ...x })));
+            ui.showHand = false;
+            ui.chosenBeat = { ...beat(), big: `You picked: ${o.label}`, small: 'Happy with it? Hit Lock it in, bottom right.' };
+            ui.narr?.say(ui.chosenBeat);
+            redraw();
+            requestPreview();
+          },
         },
-        h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, o.tag), i === best ? h('span', { class: 'dl-best' }, 'Best projected') : null),
+        h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, o.tag), i === best ? h('span', { class: 'dl-best' }, '★ Best') : null),
         h('b', { class: 'dl-label' }, o.label),
-        h('span', { class: 'dl-text' }, o.text),
-        h('span', { class: 'dl-acts' }, acts.map((a) => h('span', {}, icon(a.type, 12), ` ${describe(a)}`))),
-        h('span', { class: 'dl-shift' }, h('small', {}, 'Doctrine'), shiftOf(acts, state.static.actions)),
+        h('span', { class: 'dl-icons' }, acts.map((a) => h('span', { title: `${actionDef(a.type).label}: ${describe(a)}` }, icon(a.type, 22)))),
         pv
-          ? h('span', { class: 'dl-pv' },
-              ['prosperity', 'security', 'transparency', 'ethics'].map((m) => h('span', { class: `dl-m ${pv.deltas[m] > 0.05 ? 'pos' : pv.deltas[m] < -0.05 ? 'neg' : ''}` }, h('i', { class: 'mdot', style: `background:${METRIC_COLORS[m]}` }), fmt(pv.deltas[m]))),
-              h('span', { class: `dl-score ${pv.deltas.score >= 0 ? 'pos' : 'neg'}` }, `${fmt(pv.deltas.score)} score`))
-          : h('span', { class: 'dl-pv loading' }, 'Simulating…'));
+          ? h('span', { class: 'dl-mini' },
+              ['prosperity', 'security', 'transparency', 'ethics'].map((m) => {
+                const v = pv.deltas[m];
+                return h('span', { class: `dm-bar ${v >= 0 ? 'up' : 'down'}`, style: `--bc:${METRIC_COLORS[m]};--h:${Math.min(100, Math.abs(v) * 6 + 6)}%`, title: `${METRIC_LABELS[m]} ${fmt(v)}` }, h('i', {}), h('small', {}, SHORT_M[m]));
+              }),
+              h('b', { class: `dl-score mono ${pv.deltas.score >= 0 ? 'pos' : 'neg'}` }, fmt(pv.deltas.score)))
+          : h('span', { class: 'dl-pv loading' }, 'Simulating…'),
+        h('span', { class: 'dl-shift' }, shiftOf(acts, state.static.actions)));
       })));
   };
   ui.repaintDilemma = paintDilemma;
@@ -1287,8 +1355,10 @@ function policyDesk(c) {
       dilemmaBox,
       h('div', { class: 'desk-grid' },
         h('div', { class: 'stack' },
-          h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'Cabinet agenda'), h('h2', {}, 'Your policies this round')), h('span', { class: 'small muted' }, `${max} per round`)),
-          ...slotEls,
+          h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'Your plan'), h('h2', {}, `${Math.min(slots.length, max)} of ${max} policies`))),
+          ...(showHand || locked ? slotEls : [h('div', { class: 'plan-chips' }, slots.length
+            ? slots.map((a) => h('span', { class: 'plan-chip' }, icon(a.type, 18), h('span', {}, h('b', {}, actionDef(a.type).label), h('small', {}, describe(a)))))
+            : h('span', { class: 'muted' }, 'Pick a response above.'))]),
           locked
             ? h('div', { class: 'locked-box' },
                 h('b', {}, pendingOp ? 'Operation pending' : `Locked in by ${locked.lockedBy}`),
@@ -1394,8 +1464,9 @@ function renderResolve() {
   const steps = [
     { id: 'results', label: 'Your result',
       render: () => h('div', { class: 'stack' },
-        c ? h('div', { class: 'flow-2 wide-left' }, standingHero(c, prevRanks), doctrineCard(c, { ghostN: Math.max(0, (state.reports?.length ?? 1) - 1), title: 'Your doctrine (this round vs before)' })) : null,
+        c ? narrator(resultBeats(c, r, prevRanks), { key: `res:${state.code}:${state.round}:me` }) : null,
         medalsRow(r),
+        c ? h('div', { class: 'flow-2 wide-left' }, standingHero(c, prevRanks), doctrineCard(c, { ghostN: Math.max(0, (state.reports?.length ?? 1) - 1), title: 'Your doctrine: now vs before', compact: true })) : null,
         c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null) },
     { id: 'world', label: 'The table',
       render: () => {
@@ -1417,19 +1488,32 @@ function renderResolve() {
         }));
         const tableEl = roundTable(seats, { onPick: showSeat });
         requestAnimationFrame(() => showSeat(seats.find((x) => x.mine) ?? seats[0]));
-        return h('div', { class: 'flow-2 wide-left' },
-          h('div', { class: 'panel stack' }, h('div', {}, h('div', { class: 'eyebrow' }, icon('person', 14), ' Every leader moved at once'), h('h3', {}, 'Click a seat to see what they did')), tableEl),
+        const best = [...seats].sort((a, b) => b.delta - a.delta);
+        const mine = seats.find((x) => x.mine);
+        const tableBeats = [
+          { big: `${best[0].country.name} gained the most: ${fmt(best[0].delta)}`, small: best[0].moves.map((m) => m.text).join(' + ') || 'Held course.', graphic: holo(best[0].country, best[0].country.leader?.name, 'xl'), tone: 'good' },
+          mine ? { big: `You: ${fmt(mine.delta)} this round`, small: mine.moves.map((m) => m.text).join(' + '), graphic: bigNum(fmt(mine.delta), mine.delta >= 0 ? 'good' : 'bad', mine.delta >= 0 ? 'up' : 'down'), tone: mine.delta >= 0 ? 'good' : 'bad' } : null,
+          { big: `${best[best.length - 1].country.name} lost the most: ${fmt(best[best.length - 1].delta)}`, small: 'Click any seat to see what they did.', graphic: holo(best[best.length - 1].country, best[best.length - 1].country.leader?.name, 'xl'), tone: 'bad' },
+        ].filter(Boolean);
+        return h('div', { class: 'stack' }, narrator(tableBeats, { key: `res:${state.code}:${state.round}:table` }), h('div', { class: 'flow-2 wide-left' },
+          h('div', { class: 'panel stack' }, h('div', {}, h('div', { class: 'eyebrow' }, icon('person', 14), ' Click a seat')), tableEl),
           h('div', { class: 'stack' }, detail,
           ops,
-          adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout from the crisis'),
-            h('ul', { class: 'fallout' }, adj.map((a) => h('li', { class: a.delta < 0 ? 'down' : 'up' },
-              chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : h('div', { class: 'panel muted small' }, 'No extra fallout this round.')));
+          adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout'),
+            h('ul', { class: 'fallout-big' }, Object.values(adj.reduce((g, a) => {
+              const k = `${a.reason}|${a.metric}|${a.delta}`;
+              (g[k] ??= { ...a, who: [] }).who.push(a.country);
+              return g;
+            }, {})).map((g) => h('li', { class: g.delta < 0 ? 'down' : 'up' },
+              h('span', { class: 'fb-num mono' }, fmt(g.delta)), h('span', { class: 'fb-m' }, METRIC_LABELS[g.metric]),
+              h('span', { class: 'fb-why' }, g.reason, h('span', { class: 'fb-who' }, g.who.length === state.countries.length ? h('span', { class: 'mini-chip all' }, 'Everyone') : g.who.map((x) => chip(countryOf(x)))))))))
+            : h('div', { class: 'panel muted small' }, 'No extra fallout this round.')),
+          minds.length ? h('details', { class: 'more panel' }, h('summary', {}, 'Inside the virtual leaders’ heads'), ...minds) : null));
       } },
-    minds.length ? { id: 'minds', label: 'Rivals’ thinking', render: () => h('div', { class: 'stack' }, ...minds) } : null,
     { id: 'board', label: 'Leaderboard',
-      render: () => h('div', { class: 'flow-2' },
+      render: () => h('div', { class: 'stack' }, narrator(boardBeats(c), { key: `res:${state.code}:${state.round}:board` }), h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'The podium'), podium(currentRatings().map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks))),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks)))),
       next: nextBtn() },
   ].filter(Boolean);
   const cheerKey = `${state.code}:${state.round}`;
@@ -1450,6 +1534,36 @@ function renderResolve() {
       h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('b', {}, e.title)),
       nextBtn()),
     ...guided(`resolve:${state.code}:${state.round}`, steps));
+}
+
+/** Results narration: your rank, what hit you hardest, any medal. */
+function resultBeats(c, r, prevRanks) {
+  const rows = currentRatings();
+  const rank = rows.findIndex((x) => x.country === c) + 1;
+  const before = prevRanks?.[c];
+  const moved = before ? before - rank : 0;
+  const m = state.world.metrics[c];
+  const changes = ['prosperity', 'security', 'transparency', 'ethics'].map((k) => [k, m[k] - r.before[c][k]]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  const [bk, bv] = changes[0];
+  const why = r.adjustments.find((a) => a.country === c && a.metric === bk && !a.reason.endsWith('(cost)'))?.reason;
+  const beats = [
+    { big: rank === 1 ? 'You lead the world.' : `You are #${rank} of ${rows.length}.`, small: moved > 0 ? `Up ${moved} place${moved > 1 ? 's' : ''}.` : moved < 0 ? `Down ${-moved} place${moved < -1 ? 's' : ''}.` : rank === 1 ? 'Hold on to it.' : `${countryOf(rows[0].country).name} leads.`, graphic: bigNum(`#${rank}`, rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn', moved > 0 ? 'up' : moved < 0 ? 'down' : null), tone: rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn' },
+    Math.abs(bv) >= 0.1 ? { big: `${METRIC_LABELS[bk]} ${fmt(bv)}`, small: why ?? 'Your biggest change this round.', graphic: bigNum(fmt(bv), bv >= 0 ? 'good' : 'bad', bv >= 0 ? 'up' : 'down'), tone: bv >= 0 ? 'good' : 'bad' } : null,
+    { big: `Your doctrine: ${doctrineFor(c).title}`, small: doctrineFor(c).text, graphic: radar(doctrineFor(c).axes, { size: 120, color: countryOf(c).color, labels: false }), tone: 'info' },
+  ];
+  return beats.filter(Boolean);
+}
+
+/** Leaderboard narration. */
+function boardBeats(c) {
+  const rows = currentRatings();
+  const lead = countryOf(rows[0].country);
+  const i = c ? rows.findIndex((x) => x.country === c) : -1;
+  return [
+    { big: `${lead.name} leads.`, small: `Rating ${fmt(rows[0].total)}.`, graphic: holo(lead, lead.leader?.name, 'xl'), tone: 'good' },
+    i > 0 ? { big: `You are ${(rows[0].total - rows[i].total).toFixed(1)} points behind.`, small: `${state.totalRounds - state.round - 1} rounds left to close it.`, graphic: bigNum((rows[0].total - rows[i].total).toFixed(1), 'warn'), tone: 'warn' } : null,
+    i === 0 ? { big: 'Stay on top.', small: `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
+  ].filter(Boolean);
 }
 
 /** Rank of every country before this round's results (null in round 1). */
@@ -1544,6 +1658,10 @@ function renderFinal() {
   const c = myCountry();
   const comp = (label, v, w) => h('div', { class: 'comp' }, h('span', { class: 'muted small' }, `${label}${w ? ` · ${Math.round(w * 100)}%` : ''}`), h('b', { class: 'mono' }, fmt(v)));
   const o = f.outcome;
+  if (c && f.ratings[0].country === c && ui.cheered !== `final:${state.code}`) {
+    ui.cheered = `final:${state.code}`;
+    setTimeout(() => confetti(), 1900);
+  }
 
   const again = () => h('div', { class: 'row' },
     state.you?.isHost
@@ -1554,6 +1672,11 @@ function renderFinal() {
   const steps = [
     { id: 'winner', label: 'The winner',
       render: () => h('div', { class: 'stack' },
+        narrator([
+          { big: `${wc.leader?.name ?? wc.name} wins.`, small: `${wc.name} · Leadership rating ${fmt(win.total)}.`, graphic: holo(wc, wc.leader?.name, 'xl'), tone: 'good' },
+          c ? (() => { const k = f.ratings.findIndex((x) => x.country === c) + 1; return { big: k === 1 ? 'That’s you. You won.' : `You finished #${k} of ${f.ratings.length}.`, small: `Your doctrine: ${doctrineFor(c).title}.`, graphic: bigNum(`#${k}`, k === 1 ? 'good' : k <= 3 ? 'warn' : 'bad'), tone: k === 1 ? 'good' : 'warn' }; })() : null,
+          { big: o.title, small: firstSentence(o.text), graphic: orb('globe', 'info') },
+        ].filter(Boolean), { key: `final:${state.code}` }),
         h('section', { class: 'winner', style: `--cc:${wc.color}` },
           h('div', { class: 'winner-main' },
             avatar(wc, wc.leader?.name, 'xl'),

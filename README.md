@@ -15,9 +15,11 @@ One person clicks **Create a room** and shares the 4-letter code or the invite l
 The game walks you through each round one screen at a time. A mission bar along the top shows the crisis, your four scores, your rank and the timer. A bar at the bottom always holds the next step (and the **Lock it in** button), so there is little scrolling. Each round goes:
 
 - **Briefing → Supply chain → Make the call → Face-off**, then
-- **Your result → The table → Rivals' thinking → Leaderboard**.
+- **Your result → The table → Leaderboard**.
 
 Every step stays clickable if you want to jump around.
+
+**A live narrator explains as you go.** Each step opens with one big line of text and a graphic (a glowing icon, a huge number with an arrow, effect bars or a leader portrait). It types itself in and steps through two or three short points, such as the crisis, your worst weak spot and your move. On the decision step it reacts live: hover a response and it shows what that response does to your four scores. Longer text (game-theory notes, the virtual leaders' Monte Carlo reasoning, background reading on the home page) is tucked behind "more" toggles.
 
 **You are the leader.** Your codename leads your country's cabinet, and the game keeps you at the center:
 
