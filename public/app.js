@@ -258,7 +258,7 @@ function toast(text, isErr = false) {
 const ui = {
   chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'globe', group: 'All',
   introSeen: new Set(), opOpen: false, preview: null, previewKey: null, previews: {}, lastScene: null,
-  flow: { key: null, i: 0, shown: null, autoRivals: false }, cheered: null, hopped: null, showHand: false, welcomeBack: false, pendingRestart: false,
+  flow: { key: null, i: 0, shown: null, autoRivals: false }, cheered: null, showHand: false, welcomeBack: false, pendingRestart: false,
 };
 let homeTimer = null;
 let previewTimer = null;
@@ -445,7 +445,7 @@ function renderHome() {
       h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '01'), h('h2', {}, 'How to play')),
       h('div', { class: 'steps' },
         step('01', 'Get the briefing', 'A crisis hits your supply chain.', 'intel'),
-        step('02', 'Make the call', 'Pick 1 of 3 responses. See the payoff first.', 'target'),
+        step('02', 'Make the call', 'Play a response card or claim a territory. Read the clues; the payoff is revealed after.', 'target'),
         step('03', 'Beat your rivals', 'Everyone moves at once. Top the podium.', 'trophy'))),
     h('details', { class: 'more background' }, h('summary', {}, 'Background: where supply chains break, and the sourcing watchlist'), breaksSection(), watchlistSection()),
     h('section', { class: 'panel map-panel' },
@@ -1008,7 +1008,7 @@ function briefBeats(c) {
     top
       ? { big: `${top.kind}: ${top.stat} ${top.what}`, small: `${top.text} · ${chainMeta(top.chain).name}`, graphic: bigNum(top.stat, top.sev >= 3 ? 'bad' : 'warn'), tone: top.sev >= 3 ? 'bad' : 'warn' }
       : { big: 'Your supply looks clear.', small: 'For now. Hidden tiers can still bite.', graphic: orb('check', 'good'), tone: 'good' },
-    { big: 'Your move: pick 1 of 3 responses.', small: 'Each shows its effect on your scores before you commit.', graphic: orb('target', 'info') },
+    { big: `Your move: pick 1 of ${state.event?.territory ? 4 : 3} cards.`, small: state.event?.territory ? 'Three responses or the territory card. Read the clues: payoffs are revealed after you lock in.' : 'Read the clues: payoffs are revealed after you lock in.', graphic: orb('target', 'info') },
   ];
 }
 
@@ -1150,7 +1150,7 @@ function renderDecide() {
         h('button', { class: 'ghost', onclick: openRivals }, icon('matrix', 15), ' Rivals'),
         h('button', { class: 'ghost', onclick: () => briefing(c) }, icon('intel', 15), ' Dossier'),
         !locked && state.event?.dilemma && !ui.showHand ? h('button', { class: 'ghost to-hand', onclick: () => document.querySelector('.hand-area')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, icon('doc', 15), ` Your ${state.event.territory ? 4 : 3} cards ↓`) : null,
-        !locked && state.event?.dilemma && ui.showHand ? h('button', { class: 'ghost', onclick: () => { ui.showHand = false; render(); } }, icon('doc', 15), ' Back to the 3 cards') : null),
+        !locked && state.event?.dilemma && ui.showHand ? h('button', { class: 'ghost', onclick: () => { ui.showHand = false; render(); } }, icon('doc', 15), ` Back to the ${state.event?.territory ? 4 : 3} cards`) : null),
       playBtn));
 }
 
@@ -1574,7 +1574,7 @@ function renderResolve() {
     : h('span', { class: 'muted small' }, 'Waiting for the host to continue…');
   const minds = [...(r.deliberations?.length ? [h('div', { class: 'panel stack' },
     h('div', {}, h('div', { class: 'eyebrow' }, icon('dice', 14), ' Inside the virtual leaders’ heads'), h('h3', {}, 'Monte Carlo deliberations')),
-    h('p', { class: 'small muted' }, 'Virtual leaders play fair: they see the same clues you do, choose from the same three cards, can’t see the forecasts or anyone’s moves, and run operations with uneven results, just like a person.'),
+    h('p', { class: 'small muted' }, 'Virtual leaders play fair: they see the same clues you do, choose from the same cards, can’t see the forecasts or anyone’s moves, and run operations with uneven results, just like a person.'),
     h('div', { class: 'delib-grid' }, r.deliberations.map(deliberationCard)))] : []), ...profile];
   const steps = [
     { id: 'world', label: 'Reveal',
@@ -1619,25 +1619,11 @@ function renderResolve() {
             : h('div', { class: 'panel muted small' }, 'No extra fallout this round.')),
           minds.length ? h('details', { class: 'more panel' }, h('summary', {}, 'Inside the virtual leaders’ heads'), ...minds) : null));
       } },
-    { id: 'move', label: 'Move pawns',
-      render: () => {
-        const hist = state.world.history;
-        const played = hist.length - 1;
-        const prevVp = previousVp(played);
-        const firstTime = ui.hopped !== `${state.code}:${state.round}`;
-        ui.hopped = `${state.code}:${state.round}`;
-        const pawns = currentRatings().map((x) => ({ country: countryOf(x.country), pos: vpOf(x.total, played), vp: vpOf(x.total, played), from: firstTime ? prevVp[x.country] : undefined, mine: x.country === c }));
-        const me = pawns.find((p) => p.mine);
-        const lead = [...pawns].sort((a, b) => b.vp - a.vp)[0];
-        return h('div', { class: 'table-top' },
-          gameBoard({ pawns, center: h('div', { class: 'board-score' }, holo(lead.country, lead.country.leader?.name, 'lg'), h('b', {}, `${lead.country.short} leads`), h('span', { class: 'mono' }, `${lead.vp} pts`)), caption: me ? `You: ${me.vp} pts${me.from != null && me.vp !== me.from ? ` (${me.vp > me.from ? '+' : ''}${me.vp - me.from})` : ''}` : '' }),
-          h('div', { class: 'stack side' },
-            c ? narrator(resultBeats(c, r, prevRanks), { key: `res:${state.code}:${state.round}:me` }) : null,
-            whyPanel(r.why),
-            medalsRow(r)));
-      } },
     { id: 'board', label: 'Standings',
-      render: () => h('div', { class: 'stack' }, narrator(boardBeats(c), { key: `res:${state.code}:${state.round}:board` }), h('div', { class: 'flow-2' },
+      render: () => h('div', { class: 'stack' }, narrator(c ? [...resultBeats(c, r, prevRanks), ...boardBeats(c)] : boardBeats(c), { key: `res:${state.code}:${state.round}:board` }),
+        whyPanel(r.why),
+        medalsRow(r),
+        h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'The podium'), podium(currentRatings().map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks))),
         c ? h('div', { class: 'flow-2 wide-left' }, h('div', { class: 'panel stack' }, h('h3', {}, 'Your scores this round'), kpiRow(c, r.before)), doctrineCard(c, { ghostN: Math.max(0, (state.reports?.length ?? 1) - 1), title: 'Your doctrine: now vs before', compact: true })) : null),
@@ -1657,7 +1643,7 @@ function renderResolve() {
     if (climbed || medal || nowRank === 1) setTimeout(() => confetti(), 1700);
   }
   const fk = `resolve:${state.code}:${state.round}`;
-  const phase = ui.flow.key === fk && ui.flow.i >= 1 ? 'move' : 'reveal';
+  const phase = 'reveal';
   return h('div', { class: 'stack flow game' },
     h('div', { class: 'mission-bar resolve-bar' },
       h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · results`), h('b', {}, e.title)),
@@ -1676,7 +1662,7 @@ function whyPanel(why) {
     ? 'You read the situation right: your card was the best play this round.'
     : mine >= 0
       ? `“${why.cards[best].label}” would have done ${fmt(scores[best] - scores[mine])} better.`
-      : `You built your own plan. Of the three cards, “${why.cards[best].label}” would have scored best.`;
+      : `You built your own plan. Of the cards in your hand, “${why.cards[best].label}” would have scored best.`;
   return h('section', { class: 'panel stack why' },
     h('div', { class: 'spread' }, h('h3', {}, 'Why it played out'), h('span', { class: 'small muted' }, 'Each card vs. what your rivals actually did')),
     h('p', { class: `why-verdict ${mine === best ? 'good' : 'warn'}` }, verdict),

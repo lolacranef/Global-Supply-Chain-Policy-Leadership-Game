@@ -90,9 +90,9 @@ export function crisisCard(e, { key, round, total } = {}) {
       h('ul', { class: 'cc-fx' }, e.bullets.map((b) => h('li', {}, b)))));
 }
 
-/** Classic turn bar. phase: draw | play | reveal | move */
+/** Classic turn bar. phase: draw | play | reveal (pawns move on their own when the next crisis opens) */
 export function turnBar(phase, label) {
-  const phases = [['draw', 'Draw a crisis'], ['play', 'Play a card'], ['reveal', 'Reveal'], ['move', 'Move pawns']];
+  const phases = [['draw', 'Draw a crisis'], ['play', 'Play a card'], ['reveal', 'Reveal']];
   const at = phases.findIndex(([p]) => p === phase);
   return h('div', { class: 'turnbar' },
     h('span', { class: 'tb-turn' }, label),
