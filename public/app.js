@@ -1629,7 +1629,7 @@ function renderResolve() {
         whyPanel(r.why),
         medalsRow(r),
         h('div', { class: 'flow-2' },
-        h('div', { class: 'panel stack' }, h('h3', {}, 'The podium'), podium(currentRatings().map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'The podium'), podium(currentRatings().map((x) => ({ country: countryOf(x.country), total: x.total, place: x.place, mine: x.country === c })))),
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks))),
         c ? h('div', { class: 'flow-2 wide-left' }, h('div', { class: 'panel stack' }, h('h3', {}, 'Your scores this round'), kpiRow(c, r.before)), doctrineCard(c, { ghostN: Math.max(0, (state.reports?.length ?? 1) - 1), title: 'Your doctrine: now vs before', compact: true })) : null),
       next: nextBtn() },
@@ -1692,7 +1692,7 @@ function resultBeats(c, r, prevRanks) {
   const j = r.why?.judgment;
   const beats = [
     j != null ? { big: `Judgment this round: ${fmt(j)}`, small: j >= 3 ? 'Among the best moves in your hand. It counts straight toward your rating.' : j <= -3 ? 'One of the weaker moves in your hand. The panel below shows what would have worked.' : 'A middling call compared with the rest of your hand.', graphic: bigNum(fmt(j), j >= 0 ? 'good' : 'bad', j >= 0 ? 'up' : 'down'), tone: j >= 1 ? 'good' : j <= -1 ? 'bad' : 'warn' } : null,
-    { big: rank === 1 ? 'You lead the world.' : `You are #${rank} of ${rows.length}.`, small: moved > 0 ? `Up ${moved} place${moved > 1 ? 's' : ''}.` : moved < 0 ? `Down ${-moved} place${moved < -1 ? 's' : ''}.` : rank === 1 ? 'Hold on to it.' : `${countryOf(rows[0].country).name} leads.`, graphic: bigNum(`#${rank}`, rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn', moved > 0 ? 'up' : moved < 0 ? 'down' : null), tone: rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn' },
+    { big: rank === 1 ? (rows.filter((x) => x.place === 1).length > 1 ? 'You’re tied for the lead.' : 'You lead the world.') : `You are #${rank} of ${rows.length}.`, small: moved > 0 ? `Up ${moved} place${moved > 1 ? 's' : ''}.` : moved < 0 ? `Down ${-moved} place${moved < -1 ? 's' : ''}.` : rank === 1 ? 'Hold on to it.' : `${countryOf(rows[0].country).name} leads.`, graphic: bigNum(`#${rank}`, rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn', moved > 0 ? 'up' : moved < 0 ? 'down' : null), tone: rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn' },
     Math.abs(bv) >= 0.1 ? { big: `${METRIC_LABELS[bk]} ${fmt(bv)}`, small: why ?? 'Your biggest change this round.', graphic: bigNum(fmt(bv), bv >= 0 ? 'good' : 'bad', bv >= 0 ? 'up' : 'down'), tone: bv >= 0 ? 'good' : 'bad' } : null,
     { big: `Your doctrine: ${doctrineFor(c).title}`, small: doctrineFor(c).text, graphic: radar(doctrineFor(c).axes, { size: 120, color: countryOf(c).color, labels: false }), tone: 'info' },
   ];
@@ -1703,11 +1703,23 @@ function resultBeats(c, r, prevRanks) {
 function boardBeats(c) {
   const rows = currentRatings();
   const lead = countryOf(rows[0].country);
-  const i = c ? rows.findIndex((x) => x.country === c) : -1;
+  const leaders = rows.filter((x) => (x.place ?? 1) === 1);
+  const me = c ? rows.find((x) => x.country === c) : null;
+  const others = leaders.filter((x) => x.country !== c).map((x) => countryOf(x.country).short);
+  const runnerUp = rows.find((x) => (x.place ?? 1) > 1);
+  const left = state.totalRounds - state.round - 1;
   return [
-    { big: `${lead.name} leads.`, small: `Rating ${fmt(rows[0].total)}.`, graphic: holo(lead, lead.leader?.name, 'xl'), tone: 'good' },
-    i > 0 ? { big: `You are ${(rows[0].total - rows[i].total).toFixed(1)} points behind.`, small: `${state.totalRounds - state.round - 1} rounds left to close it.`, graphic: bigNum((rows[0].total - rows[i].total).toFixed(1), 'warn'), tone: 'warn' } : null,
-    i === 0 ? { big: 'Stay on top.', small: rows[1].total === rows[0].total ? 'You share the lead.' : `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
+    leaders.length > 1
+      ? { big: `${leaders.map((x) => countryOf(x.country).short).join(' & ')} share the lead.`, small: `Tied on rating (${fmt(rows[0].total)}) and best calls.`, graphic: orb('trophy', 'good'), tone: 'good' }
+      : { big: `${lead.name} leads.`, small: `Rating ${fmt(rows[0].total)}.`, graphic: holo(lead, lead.leader?.name, 'xl'), tone: 'good' },
+    me && (me.place ?? 1) > 1
+      ? me.total === rows[0].total
+        ? { big: 'Level on points with the leader.', small: `${countryOf(rows[0].country).short} has more best calls. ${left} rounds left.`, graphic: bigNum('0.0', 'warn'), tone: 'warn' }
+        : { big: `You are ${(rows[0].total - me.total).toFixed(1)} points behind.`, small: `${left} rounds left to close it.`, graphic: bigNum((rows[0].total - me.total).toFixed(1), 'warn'), tone: 'warn' }
+      : null,
+    me && (me.place ?? 1) === 1
+      ? { big: others.length ? 'You share the lead.' : 'Stay on top.', small: others.length ? `Tied with ${others.join(' & ')}. Win a round outright to pull clear.` : `Your lead: ${((me.total - (runnerUp?.total ?? me.total))).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' }
+      : null,
   ].filter(Boolean);
 }
 
@@ -1754,15 +1766,18 @@ function standingHero(c, prevRanks) {
   const i = rows.findIndex((x) => x.country === c);
   const me = rows[i];
   const lead = rows[0];
-  const gap = i === 0 ? (rows[1] ? me.total - rows[1].total : 0) : lead.total - me.total;
-  const rank = h('b', { class: 'sh-rank' }, '#', h('span', {}, String(i + 1)));
+  const place = me.place ?? i + 1;
+  const shared = rows.filter((x) => (x.place ?? 0) === place).length > 1;
+  const runnerUp = rows.find((x) => (x.place ?? 1) > 1);
+  const gap = place === 1 ? (runnerUp ? me.total - runnerUp.total : 0) : lead.total - me.total;
+  const rank = h('b', { class: 'sh-rank' }, shared ? '=' : '#', h('span', {}, String(place)));
   return h('section', { class: 'panel standing', style: `--cc:${countryOf(c).color}` },
-    h('div', { class: 'sh-main' }, h('div', { class: 'eyebrow' }, 'Your standing'), rank, h('span', { class: 'muted' }, `of ${rows.length}`), moveBadge(i + 1, prevRanks?.[c])),
+    h('div', { class: 'sh-main' }, h('div', { class: 'eyebrow' }, 'Your standing'), rank, h('span', { class: 'muted' }, `of ${rows.length}`), moveBadge(place, prevRanks?.[c])),
     h('div', { class: 'sh-side' },
       h('div', {}, h('span', {}, 'Leadership rating'), h('b', { class: 'mono' }, fmt(me.total))),
-      h('div', {}, h('span', {}, i === 0 ? 'Lead over #2' : 'Behind the leader'), h('b', { class: 'mono' }, fmt(Math.abs(gap)))),
+      h('div', {}, h('span', {}, place === 1 ? 'Lead over the chasers' : 'Behind the leader'), h('b', { class: 'mono' }, fmt(Math.abs(gap)))),
       h('div', {}, h('span', {}, 'Rounds left'), h('b', { class: 'mono' }, String(state.totalRounds - state.round - 1)))),
-    h('p', { class: 'sh-note small' }, i === 0 ? 'You lead the world. Everyone is coming for you.' : `${countryOf(lead.country).short} leads. Close the gap of ${Math.abs(gap).toFixed(1)}.`));
+    h('p', { class: 'sh-note small' }, place === 1 ? (shared ? 'You share the lead. Win a round outright to pull clear.' : 'You lead the world. Everyone is coming for you.') : `${countryOf(lead.country).short} leads. Close the gap of ${Math.abs(gap).toFixed(1)}.`));
 }
 
 /** Round medals: who did best (and worst) on each front this round. */
@@ -1856,7 +1871,7 @@ function renderFinal() {
           h('div', { class: 'winner-main' },
             avatar(wc, wc.leader?.name, 'xl'),
             h('div', {},
-              h('div', { class: 'eyebrow' }, icon('trophy', 14), ' Leader of the game'),
+              h('div', { class: 'eyebrow' }, icon('trophy', 14), co.length > 1 ? ` Co-leaders of the game · tied with ${co.slice(1).map((x) => countryOf(x.country).short).join(', ')}` : ' Leader of the game'),
               h('h1', {}, wc.leader?.name ?? wc.name),
               h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
               h('div', { class: 'comps' },
@@ -1870,7 +1885,7 @@ function renderFinal() {
               h('span', {}, `Avg transparency ${o.stats.transparency}`), h('span', {}, `Avg ethics ${o.stats.ethics}`),
               h('span', {}, `Avg security ${o.stats.security}`), h('span', {}, `Trade barriers ${o.stats.barriers}`)))),
         h('div', { class: 'flow-2' },
-          h('div', { class: 'panel stack' }, h('h3', {}, 'Final podium'), podium(f.ratings.map((x) => ({ country: countryOf(x.country), total: x.total, mine: x.country === c })))),
+          h('div', { class: 'panel stack' }, h('h3', {}, 'Final podium'), podium(f.ratings.map((x) => ({ country: countryOf(x.country), total: x.total, place: x.place, mine: x.country === c })))),
           c ? doctrineCard(c, { title: 'The leader you became' }) : h('div')),
         c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name} over the game`), kpiRow(c, start)) : null) },
     { id: 'ratings', label: 'Ratings',
@@ -1897,7 +1912,7 @@ function renderFinal() {
   ];
   return h('div', { class: 'stack flow' },
     h('div', { class: 'mission-bar resolve-bar' },
-      h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, 'Final assessment'), h('b', {}, `${wc.leader?.name ?? wc.name} wins`)),
+      h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, 'Final assessment'), h('b', {}, co.length > 1 ? winLine : `${wc.leader?.name ?? wc.name} wins`)),
       again()),
     ...guided(`final:${state.code}`, steps));
 }

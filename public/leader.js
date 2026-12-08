@@ -142,16 +142,17 @@ export function roundTable(seats, { onPick } = {}) {
   return table;
 }
 
-/** Top three on a podium. rows: [{ country, total, mine }] already sorted. */
+/** Top three on a podium. rows: [{ country, total, mine, place }] already sorted; tied seats share a step. */
 export function podium(rows) {
   const order = [1, 0, 2].filter((k) => rows[k]);
   return h('div', { class: 'podium' }, order.map((k) => {
     const r = rows[k];
-    return h('div', { class: `pd pd-${k + 1}${r.mine ? ' mine' : ''}`, style: `--cc:${r.country.color}` },
-      holo(r.country, r.country.leader?.name, k === 0 ? 'lg' : 'md', { you: r.mine }),
+    const place = r.place ?? k + 1;
+    return h('div', { class: `pd pd-${Math.min(3, place)}${r.mine ? ' mine' : ''}`, style: `--cc:${r.country.color}` },
+      holo(r.country, r.country.leader?.name, place === 1 ? 'lg' : 'md', { you: r.mine }),
       h('b', {}, r.country.short, r.mine ? h('i', { class: 'you-tag' }, 'You') : null),
       h('span', { class: 'mono' }, `${r.total >= 0 ? '+' : ''}${r.total.toFixed(1)}`),
-      h('div', { class: 'pd-block' }, h('span', {}, k + 1)));
+      h('div', { class: 'pd-block' }, h('span', {}, place)));
   }));
 }
 
