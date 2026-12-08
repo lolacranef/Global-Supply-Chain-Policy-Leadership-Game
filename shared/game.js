@@ -520,7 +520,7 @@ export class Room {
     };
     if (this.event) {
       const e = this.event;
-      snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, focus: e.focus, place: e.place, text: e.text, bullets: e.bullets };
+      snap.event = { id: e.id, title: e.title, category: e.category, icon: e.icon, art: e.art, focus: e.focus, place: e.place, text: e.text, bullets: e.bullets, dilemma: e.dilemma };
     }
     if (this.phase === 'decide' && myCountry) {
       const d = this.decisions[myCountry];

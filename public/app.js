@@ -3,7 +3,8 @@ import { detectMode, ServerTransport, HostTransport, GuestTransport } from './ne
 import { World, METRIC_LABELS } from './shared/world/sim.js';
 import { COUNTRIES, REGIONS, CHAINS, RISK_HIGH, NODES, ownerName } from './shared/world/data.js';
 import { leadershipRatings } from './shared/world/scoring.js';
-import { renderMap, mapLegend } from './viz/map.js';
+import { renderMap, mapLegend, STATUS_TEXT } from './viz/map.js';
+import { createGlobe } from './viz/globe.js';
 import { renderTiers, inkOn } from './viz/tiers.js';
 import { statTile, lineChart, oddsBars, METRIC_COLORS } from './viz/charts.js';
 import { intelMap } from './viz/intel.js';
@@ -160,6 +161,11 @@ function onMessage(msg) {
       render();
       break;
     case 'preview':
+      if (String(msg.key).startsWith('dl:')) {
+        ui.previews[msg.key] = msg;
+        ui.repaintDilemma?.();
+        break;
+      }
       if (msg.key === ui.previewKey) {
         ui.preview = msg;
         ui.repaintPreview?.();
@@ -183,8 +189,8 @@ function toast(text, isErr = false) {
 
 // ---------- render ----------
 const ui = {
-  chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'map', group: 'All',
-  introSeen: new Set(), opOpen: false, preview: null, previewKey: null,
+  chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'globe', group: 'All',
+  introSeen: new Set(), opOpen: false, preview: null, previewKey: null, previews: {}, lastScene: null,
 };
 let homeTimer = null;
 let previewTimer = null;
@@ -207,6 +213,7 @@ function render() {
   $app.append(h('div', { class: 'banner-warn', id: 'room-conn-banner', hidden: connected }, connText || 'Reconnecting…'));
   const view = { lobby: renderLobby, decide: renderDecide, resolve: renderResolve, final: renderFinal }[state.phase];
   $app.append(view());
+  sceneTransition();
   if (state.phase === 'decide') {
     maybeShowIntel();
     maybeRunOp();
@@ -284,12 +291,14 @@ function copyInvite() {
 function renderHome() {
   const params = new URLSearchParams(location.search);
   const presetCode = (params.get('room') || '').toUpperCase();
-  const nameInput = h('input', { id: 'name', class: 'sig-input', maxlength: 24, placeholder: 'sign your name', 'aria-label': 'Your name', autocomplete: 'nickname', value: localStorage.getItem(NAME_KEY) || '' });
+  const prepared = h('b', {}, localStorage.getItem(NAME_KEY) || 'Unassigned');
+  const nameInput = h('input', { id: 'name', maxlength: 24, placeholder: 'Your codename', 'aria-label': 'Your name', autocomplete: 'nickname', value: localStorage.getItem(NAME_KEY) || '',
+    oninput: (e) => { prepared.textContent = e.target.value.trim() || 'Unassigned'; } });
   const codeInput = h('input', { class: 'code-input', maxlength: 4, placeholder: 'CODE', value: presetCode, 'aria-label': 'Room code' });
   const getName = () => {
     const name = nameInput.value.trim();
     if (!name) {
-      toast('Enter a name first', true);
+      toast('Enter a codename first', true);
       nameInput.focus();
       return null;
     }
@@ -307,19 +316,27 @@ function renderHome() {
   nameInput.addEventListener('keydown', (e) => e.key === 'Enter' && (presetCode ? join() : create()));
   codeInput.addEventListener('keydown', (e) => e.key === 'Enter' && join());
 
+  // Hero globe: every chain's flows in the starting world.
   const demo = new World();
-  const demoView = demo.view('US', true);
+  const demoView = { ...demo.view('US', true), country: null };
+  const globeHost = h('div', { class: 'hero-globe', 'aria-hidden': 'true' });
+  requestAnimationFrame(() => {
+    if (!globeHost.isConnected) return;
+    createGlobe(globeHost, { countries: COUNTRIES, start: [60, 22], label: 'Rotating globe of the game’s supply routes', ...globeData(demoView, CHAINS.map((c) => c.id), null, COUNTRIES, CHAINS, 70) });
+  });
+
+  // Flat map section with chain switcher.
   const mapBox = h('div', { class: 'hero-map' });
   const caption = h('div', { class: 'hero-caption' });
   const stages = h('div', { class: 'stage-row' });
   const drawDemo = () => {
     const chain = CHAINS[ui.homeChain % CHAINS.length];
-    fill(mapBox, renderMap({ view: { ...demoView, country: null }, chain: chain.id, countries: COUNTRIES, regions: REGIONS, chainMeta: chain, riskHigh: RISK_HIGH, compact: true }));
+    fill(mapBox, renderMap({ view: demoView, chain: chain.id, countries: COUNTRIES, regions: REGIONS, chainMeta: chain, riskHigh: RISK_HIGH, compact: true }));
     fill(caption, ...CHAINS.map((ch, i) => h('button', {
       class: `chain-pill${ch.id === chain.id ? ' on' : ''}`, 'aria-pressed': String(ch.id === chain.id),
       onclick: () => { ui.homeChain = i; drawDemo(); restart(); },
     }, icon(ch.id, 15), ` ${ch.name}`, ch.id === chain.id ? h('i', { class: 'pill-timer' }) : null)));
-    fill(stages, chain.stages.map((st, i) => h('span', { class: 'stage-step' }, h('b', { class: 'mono' }, `0${i + 1}`), st)));
+    fill(stages, chain.stages.map((st, i) => h('span', { class: 'stage-step' }, h('b', {}, `0${i + 1}`), st)));
   };
   const restart = () => {
     clearInterval(homeTimer);
@@ -331,63 +348,127 @@ function renderHome() {
   drawDemo();
   restart();
 
-  const feature = (n, title, text) => h('div', { class: 'feature' }, h('span', { class: 'feature-n' }, n), h('b', {}, title), h('span', {}, text));
-  const title = h('h1', { class: 'masthead-title' }, h('span', {}, 'Supply Chain Disruption'));
-  fitToWidth(title);
+  const step = (n, title, text, ic) => h('div', { class: 'step-card', 'data-tilt': '' },
+    h('span', { class: 'step-n' }, n), h('span', { class: 'step-ico' }, icon(ic, 22)), h('b', {}, title), h('p', {}, text));
   return h('div', { class: 'stack home' },
-    h('section', { class: 'masthead' },
-      h('div', { class: 'masthead-kicker' },
-        h('span', {}, 'Global supply chains'), h('span', {}, 'Disruption · Ethical sourcing · Trade policy'), h('span', {}, 'A multiplayer strategy game')),
-      title,
-      h('div', { class: 'masthead-cols' },
-        h('p', { class: 'caps justify' }, 'Every battery, magnet, chip and solar panel starts in a mine. Somewhere between the mine and the market, something is breaking.'),
-        h('div', { class: 'sign-col' },
-          h('label', { class: 'signature' }, h('span', { class: 'caps' }, 'By:'), nameInput),
+    h('section', { class: 'hero3d' },
+      globeHost,
+      h('div', { class: 'hero-copy' },
+        h('div', { class: 'kicker' }, h('i', { class: 'live-dot' }), 'Supply-chain intelligence · multiplayer strategy'),
+        h('div', { class: 'title-box' }, h('h1', { class: 'mega' }, 'Supply Shock')),
+        h('div', { class: 'spaced' }, 'Intelligence briefing'),
+        h('p', { class: 'hero-lead' }, 'Lead a nation through eight crises: blockades, export bans, disasters and sourcing scandals. Make the hard call, outplay rival leaders, and top the leaderboard.'),
+        h('div', { class: 'join-card' },
+          h('label', { class: 'field' }, 'Codename', nameInput),
           presetCode
             ? h('div', { class: 'stack tight' },
                 h('div', { class: 'row' }, codeInput, h('button', { class: 'primary grow', onclick: join }, `Join room ${presetCode}`)),
                 h('button', { class: 'ghost', onclick: create }, 'Create a new room'))
             : h('div', { class: 'stack tight' },
-                h('button', { class: 'primary', onclick: create, style: 'width:100%' }, 'Create a room'),
+                h('button', { class: 'primary big', onclick: create, style: 'width:100%' }, 'Start a mission'),
                 h('div', { class: 'row' }, codeInput, h('button', { class: 'grow', onclick: join }, 'Join with code'))),
           h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
-          mode === 'p2p'
-            ? h('p', { class: 'small muted' }, 'Peer-to-peer: whoever creates the room hosts it from their browser tab; other players connect to them directly.')
-            : null),
-        h('p', { class: 'caps justify' }, 'Lead a nation through eight crises: blockades, export controls, disasters and sourcing scandals from child labor to forced labor. Map hidden suppliers, enforce bans at the border, rebuild capacity, and answer for what your economy buys.'))),
-    h('figure', { class: 'plate' },
-      h('img', { src: 'img/port-miami.jpg', alt: 'Aerial view of a container port: cargo ships berthed under gantry cranes beside stacked containers', loading: 'eager' }),
-      h('figcaption', {}, h('span', {}, 'Fig. 1. Container terminal, Port of Miami.'), h('span', {}, 'Photo: James R. Tourtellotte, U.S. Customs and Border Protection. Public domain.'))),
+          mode === 'p2p' ? h('p', { class: 'small muted' }, 'Peer-to-peer: whoever creates the room hosts it from their browser tab.') : null)),
+      h('div', { class: 'presented' }, h('span', {}, 'Briefing prepared for'), prepared)),
     statStrip(),
+    h('section', { class: 'ed-section' },
+      h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, '00'), h('h2', {}, 'How to play')),
+      h('div', { class: 'steps' },
+        step('01', 'Get the briefing', 'Each round opens with intel on a crisis: a blockade, an export ban, a disaster or a sourcing scandal.', 'intel'),
+        step('02', 'Make the call', 'Pick one of three responses, or build your own from 14 policy cards. Every option shows its projected payoff first.', 'target'),
+        step('03', 'Outplay your rivals', 'Everyone moves at once. Earn medals, climb the Leadership rating, and finish first after eight rounds.', 'trophy'))),
     breaksSection(),
     watchlistSection(),
     h('section', { class: 'panel map-panel' },
-      h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, h('i', { class: 'live-dot' }), 'III · Live model'), h('h2', { class: 'map-title' }, 'Follow the supply, mine to market')), h('div', { class: 'chain-pills' }, caption)),
+      h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'III · Live model'), h('h2', { class: 'map-title' }, 'Follow the supply, mine to market')), h('div', { class: 'chain-pills' }, caption)),
       stages,
       h('div', { class: 'map-frame' }, mapBox),
-      mapLegend()),
-    h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, 'IV'), h('h2', {}, 'How the game works')),
-    h('div', { class: 'features' },
-      feature('01', 'A crisis every round', 'Each round opens with an intelligence briefing on a disruption or sourcing scandal somewhere in the chain.'),
-      feature('02', 'Field operations', 'Enforce bans with customs document checks; trace the hidden owners behind suppliers.'),
-      feature('03', 'Rivals that simulate', 'Computer-run leaders test their plans across simulated futures; a payoff matrix shows your standoff with a rival.'),
-      feature('04', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.')));
+      mapLegend()));
 }
 
-/** Scale a one-line display heading so it spans its container exactly. */
-function fitToWidth(el) {
-  const fit = () => {
-    if (!el.isConnected) return window.removeEventListener('resize', fit);
-    const span = el.firstChild;
-    el.style.fontSize = '100px';
-    const w = el.clientWidth;
-    const sw = span.getBoundingClientRect().width;
-    if (w && sw) el.style.fontSize = `${(100 * w) / sw * 0.995}px`;
-  };
-  requestAnimationFrame(fit);
-  document.fonts?.ready.then(fit);
-  window.addEventListener('resize', fit);
+/** Globe nodes + arcs for some chains, seen from `viewer` (null = no destination). */
+function globeData(view, chainIds, viewer, countries, chains, maxArcs = 50) {
+  const colorOf = Object.fromEntries(countries.map((c) => [c.id, c.color]));
+  const vc = viewer ? countries.find((c) => c.id === viewer) : null;
+  const pc = (x) => `${Math.round(x * 100)}%`;
+  const nodes = [];
+  const arcs = [];
+  for (const id of chainIds) {
+    const ch = chains.find((c) => c.id === id);
+    const list = view.nodes.filter((n) => n.chain === id);
+    const by = [0, 1, 2].map((st) => list.filter((n) => n.stage === st));
+    for (const n of list) {
+      nodes.push({
+        lon: n.loc[0], lat: n.loc[1], h: 0.04 + 0.34 * Math.sqrt(Math.max(n.share, 0.01)), color: colorOf[n.owner] ?? '#8aa0b8',
+        hot: n.risk >= RISK_HIGH && n.a > 0, dim: n.a === 0,
+        title: n.label, lines: [`${n.ownerName} · ${ch.name}: ${ch.stages[n.stage]}`, `Global share ${pc(n.share)}`, `Status: ${STATUS_TEXT[n.status] ?? n.status}`, n.risk >= RISK_HIGH ? `High labor-rights risk (${pc(n.risk)})` : `Labor-rights risk ${pc(n.risk)}`],
+      });
+    }
+    const st = (a, b) => (a.a === 0 || b.a === 0 ? 'blocked' : a.status === 'disrupted' || b.status === 'disrupted' ? 'disrupted' : 'ok');
+    for (let s = 0; s < 2; s++) {
+      for (const a of by[s]) for (const b of by[s + 1]) {
+        const w = a.share * b.share;
+        if (w >= 0.01) arcs.push({ from: a.loc, to: b.loc, w, status: st(a, b) });
+      }
+    }
+    if (vc) for (const n of by[2]) if (n.owner !== viewer && n.share >= 0.02) arcs.push({ from: n.loc, to: vc.loc, w: n.share, status: n.a === 0 ? 'blocked' : n.status === 'disrupted' ? 'disrupted' : 'ok' });
+  }
+  arcs.sort((a, b) => b.w - a.w);
+  return { nodes, arcs: arcs.slice(0, maxArcs) };
 }
+
+// ---------- scene transitions (a short briefing card between screens) ----------
+function sceneTransition() {
+  const key = `${state.phase}:${state.phase === 'lobby' ? state.code : state.round}`;
+  const prev = ui.lastScene;
+  ui.lastScene = key;
+  if (prev === key) return;
+  const lines = {
+    lobby: ['Secure channel open', `Room ${state.code}`, 'Assemble your cabinet. Choose a country.'],
+    resolve: ['Debrief', `Round ${state.round + 1} results`, 'Every leader moved at once. Here is what happened.'],
+    final: ['Final assessment', 'The decade in review', 'One leader comes out on top.'],
+  }[state.phase];
+  if (!lines || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelector('.scene')?.remove();
+  const title = h('div', { class: 'scene-title' }, '');
+  const el = h('div', { class: 'scene', role: 'status', onclick: () => el.remove() },
+    h('div', { class: 'scene-grid' }),
+    h('div', { class: 'scene-inner' },
+      h('div', { class: 'scene-kicker' }, h('i', { class: 'live-dot' }), lines[0]),
+      title,
+      h('div', { class: 'scene-sub' }, lines[2]),
+      h('div', { class: 'scene-bar' }, h('i', {}))));
+  document.body.append(el);
+  let k = 0;
+  const glyphs = '█▓▒░<>/\\#%';
+  const timer = setInterval(() => {
+    k++;
+    const done = Math.floor(k / 2);
+    title.textContent = lines[1].slice(0, done) + (done < lines[1].length ? glyphs[k % glyphs.length] : '');
+    if (done >= lines[1].length) clearInterval(timer);
+  }, 22);
+  setTimeout(() => el.classList.add('out'), 1500);
+  setTimeout(() => el.remove(), 1900);
+}
+
+// ---------- 3D tilt on cards ----------
+let tiltEl = null;
+document.addEventListener('pointermove', (e) => {
+  const el = e.target.closest?.('[data-tilt]');
+  if (tiltEl && tiltEl !== el) {
+    tiltEl.style.removeProperty('--rx');
+    tiltEl.style.removeProperty('--ry');
+  }
+  tiltEl = el;
+  if (!el || e.pointerType === 'touch') return;
+  const r = el.getBoundingClientRect();
+  const px = (e.clientX - r.left) / r.width - 0.5;
+  const py = (e.clientY - r.top) / r.height - 0.5;
+  el.style.setProperty('--rx', `${(-py * 9).toFixed(2)}deg`);
+  el.style.setProperty('--ry', `${(px * 11).toFixed(2)}deg`);
+  el.style.setProperty('--gx', `${((px + 0.5) * 100).toFixed(1)}%`);
+  el.style.setProperty('--gy', `${((py + 0.5) * 100).toFixed(1)}%`);
+});
 
 /** The most concentrated stage in the model: one country's share of a chain stage. */
 function topConcentration() {
@@ -468,7 +549,7 @@ function renderLobby() {
   const mine = myCountry();
 
   const cards = h('div', { class: 'country-grid' },
-    state.countries.map((c) => h('div', { class: `country-card${c.id === mine ? ' mine' : ''}`, style: `--cc:${c.color}` },
+    state.countries.map((c) => h('div', { class: `country-card${c.id === mine ? ' mine' : ''}`, style: `--cc:${c.color}`, 'data-tilt': '' },
       h('div', { class: 'cc-top' },
         avatar(c, c.leader?.name),
         h('div', { class: 'grow' }, h('div', { class: 'cc-name' }, c.name), h('div', { class: 'cc-leader' }, c.leader ? `${c.leader.name}` : ''), h('div', { class: 'cc-role' }, c.leader?.role ?? '')),
@@ -490,9 +571,6 @@ function renderLobby() {
     h('option', { value: 'shuffle', selected: s0.order === 'shuffle' }, 'Shuffled'));
 
   return h('div', { class: 'stack' },
-    h('figure', { class: 'plate slim' },
-      h('img', { src: 'img/container-ship.jpg', alt: 'A container ship loaded with containers under gantry cranes at a terminal' }),
-      h('figcaption', {}, h('span', {}, `Fig. 2. Room ${state.code}: the cabinet assembles.`), h('span', {}, 'Photo: Bernard Spragg, Lyttelton, New Zealand. CC0.'))),
     h('div', { class: 'grid-2' },
     h('section', { class: 'stack' },
       h('div', { class: 'panel stack' },
@@ -550,6 +628,10 @@ function maybeShowIntel() {
   ui.introSeen.add(key);
   const lines = [e.text, ...e.bullets];
   const typed = h('div', { class: 'intel-text' });
+  const globeHost = h('div', { class: 'intel-globe' });
+  const globeBox = h('div', { class: 'intel-visual' }, globeHost,
+    h('div', { class: 'intel-place' }, icon(e.art, 16), ` ${e.place ?? ''}`),
+    h('div', { class: 'intel-coords mono' }, `${Math.abs(e.focus[1]).toFixed(1)}°${e.focus[1] >= 0 ? 'N' : 'S'} ${Math.abs(e.focus[0]).toFixed(1)}°${e.focus[0] >= 0 ? 'E' : 'W'}`));
   const close = () => {
     overlay.classList.add('out');
     setTimeout(() => overlay.remove(), 250);
@@ -559,12 +641,15 @@ function maybeShowIntel() {
       h('div', { class: 'intel-head' },
         h('span', { class: 'classif' }, 'Priority intelligence'),
         h('span', { class: 'mono muted' }, `Round ${state.round + 1} / ${state.totalRounds} · ${e.category}`)),
-      h('div', { class: 'intel-visual' }, intelMap(e.focus, { highlightIso: [] }),
-        h('div', { class: 'intel-place' }, icon(e.art, 16), ` ${e.place ?? ''}`)),
+      globeBox,
       h('h1', { class: 'intel-title' }, e.title),
       typed,
       h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: close }, 'Enter the situation room'))));
   document.body.append(overlay);
+  requestAnimationFrame(() => {
+    const g = createGlobe(globeHost, { countries: state.countries, start: [e.focus[0] - 70, 10], target: e.focus, autoRotate: false, interactive: true, zoom: 0.9, label: `Globe turning to ${e.place}` });
+    setTimeout(() => g.flyTo(e.focus, 1.9, 2200), 250);
+  });
   // Teletype reveal.
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let li = 0;
@@ -673,7 +758,16 @@ function supplyPanel(statusBefore) {
       h('select', { onchange: (e) => { ui.viewAs = e.target.value; draw(); } },
         state.countries.map((c) => h('option', { value: c.id, selected: c.id === ui.viewAs }, c.name))));
     const toggle = h('div', { class: 'seg' },
-      ['map', 'tiers'].map((k) => h('button', { class: ui.supplyView === k ? 'on' : '', onclick: () => { ui.supplyView = k; draw(); } }, k === 'map' ? 'Map' : 'Supplier tiers')));
+      ['globe', 'map', 'tiers'].map((k) => h('button', { class: ui.supplyView === k ? 'on' : '', onclick: () => { ui.supplyView = k; draw(); } }, { globe: '3D globe', map: 'Map', tiers: 'Supplier tiers' }[k])));
+    let globeHost = null;
+    if (ui.supplyView === 'globe') {
+      globeHost = h('div', { class: 'globe-wrap' });
+      const me = state.countries.find((x) => x.id === v.country);
+      requestAnimationFrame(() => globeHost.isConnected && createGlobe(globeHost, {
+        countries: state.countries, start: me ? [me.loc[0] + 50, 20] : [60, 20], label: `${ch.name} supply routes`,
+        ...globeData(v, [ui.chain], v.country, state.countries, state.static.chains, 40),
+      }));
+    }
     fill(box,      h('div', { class: 'spread' }, chainTabs(draw), h('div', { class: 'row' }, spectatorPicker, toggle)),
       h('div', { class: 'supply-facts' },
         fact('Supply security', `${Math.round(info.security)}`),
@@ -681,10 +775,19 @@ function supplyPanel(statusBefore) {
         fact('Top foreign dependence', `${Math.round(info.concentration * 100)}%`),
         fact('Tiers mapped', ['Tier 1 only', 'Down to tier 2', 'Down to the mine'][info.depth]),
         info.stockpile ? fact('Stockpile', `${info.stockpile} rounds left`) : null),
-      ui.supplyView === 'map'
-        ? h('div', { class: 'map-wrap' }, renderMap({ view: v, chain: ui.chain, countries: state.countries, regions: state.static.regions, chainMeta: ch, riskHigh: state.static.riskHigh, statusBefore }))
-        : renderTiers({ view: v, chain: ui.chain, countries: state.countries, chainMeta: ch, tierLabels: state.static.tierLabels, riskHigh: state.static.riskHigh }),
-      ui.supplyView === 'map' ? mapLegend() : null);
+      ui.supplyView === 'globe'
+        ? globeHost
+        : ui.supplyView === 'map'
+          ? h('div', { class: 'map-wrap' }, renderMap({ view: v, chain: ui.chain, countries: state.countries, regions: state.static.regions, chainMeta: ch, riskHigh: state.static.riskHigh, statusBefore }))
+          : renderTiers({ view: v, chain: ui.chain, countries: state.countries, chainMeta: ch, tierLabels: state.static.tierLabels, riskHigh: state.static.riskHigh }),
+      ui.supplyView === 'map' ? mapLegend() : null,
+      ui.supplyView === 'globe' ? h('div', { class: 'map-legend' },
+        h('span', { class: 'lg' }, h('i', { class: 'lg-pillar' }), 'Pillar height: global share · color: owner'),
+        h('span', { class: 'lg' }, h('i', { class: 'lg-line' }), 'Supply flow'),
+        h('span', { class: 'lg' }, h('i', { class: 'lg-line disrupted' }), 'Disrupted'),
+        h('span', { class: 'lg' }, h('i', { class: 'lg-line blocked' }), 'Blocked'),
+        h('span', { class: 'lg' }, h('i', { class: 'lg-pulse' }), 'Pulsing: high labor-rights risk, still flowing'),
+        h('span', { class: 'lg muted' }, 'Drag to rotate · hover a pillar')) : null);
   };
   draw();
   return h('section', { class: 'panel' }, box);
@@ -811,7 +914,7 @@ function disruptionWatch() {
     items.length
       ? h('ul', {}, shown.map((it) => h('li', { class: `sev-${it.sev}` },
           h('span', { class: 'w-kind' }, it.kind),
-          h('button', { class: 'linkish', title: 'Show this chain on the map', onclick: () => { ui.chain = it.chain; ui.supplyView = 'map'; render(); document.querySelector('.supply-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
+          h('button', { class: 'linkish', title: 'Show this chain on the map', onclick: () => { ui.chain = it.chain; render(); document.querySelector('.supply-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
             h('span', {}, icon(it.chain, 13), ' ', it.text)))))
       : h('p', { class: 'small muted' }, 'No disruptions or high-risk sources in your visible supply. Unmapped tiers can still hide both.'),
     items.length > shown.length ? h('p', { class: 'small muted' }, `+${items.length - shown.length} more on the map`) : null);
@@ -897,6 +1000,43 @@ function policyDesk(c) {
   ui.repaintPreview = paintPreview;
 
   const redraw = () => fill(box, ...deskContent());
+  const dilemma = state.event?.dilemma;
+  const rival = state.matrix?.rival && state.matrix.rival !== c ? state.matrix.rival : c === 'CN' ? 'US' : 'CN';
+  const optActions = (o) => o.actions.map((a) => (a.target === '$rival' ? { ...a, target: rival } : { ...a }));
+  const same = (a, b) => a.length === b.length && a.every((x, i) => JSON.stringify(x) === JSON.stringify(b[i]));
+  if (dilemma && !locked) {
+    dilemma.options.forEach((o, i) => {
+      const k = `dl:${key}:${i}`;
+      if (!ui.previews[k]) send({ type: 'preview', key: k, actions: optActions(o) });
+    });
+  }
+  const dilemmaBox = h('div', { class: 'dilemma' });
+  const paintDilemma = () => {
+    if (!dilemma || locked) return fill(dilemmaBox);
+    const scores = dilemma.options.map((o, i) => ui.previews[`dl:${key}:${i}`]?.deltas?.score);
+    const best = scores.every((x) => x != null) ? scores.indexOf(Math.max(...scores)) : -1;
+    fill(dilemmaBox,
+      h('div', { class: 'dl-head' }, h('div', { class: 'eyebrow' }, icon('target', 14), ' The dilemma · pick a response or build your own below'), h('h2', {}, dilemma.q)),
+      h('div', { class: 'dl-opts' }, dilemma.options.map((o, i) => {
+        const pv = ui.previews[`dl:${key}:${i}`];
+        const acts = optActions(o);
+        const chosen = same(draft.slots, acts);
+        return h('button', {
+          class: `dl-card${chosen ? ' chosen' : ''}`, 'data-tilt': '',
+          onclick: () => { draft.slots.splice(0, draft.slots.length, ...acts.map((x) => ({ ...x }))); redraw(); requestPreview(); },
+        },
+        h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, o.tag), i === best ? h('span', { class: 'dl-best' }, 'Best projected') : null),
+        h('b', { class: 'dl-label' }, o.label),
+        h('span', { class: 'dl-text' }, o.text),
+        h('span', { class: 'dl-acts' }, acts.map((a) => h('span', {}, icon(a.type, 12), ` ${describe(a)}`))),
+        pv
+          ? h('span', { class: 'dl-pv' },
+              ['prosperity', 'security', 'transparency', 'ethics'].map((m) => h('span', { class: `dl-m ${pv.deltas[m] > 0.05 ? 'pos' : pv.deltas[m] < -0.05 ? 'neg' : ''}` }, h('i', { class: 'mdot', style: `background:${METRIC_COLORS[m]}` }), fmt(pv.deltas[m]))),
+              h('span', { class: `dl-score ${pv.deltas.score >= 0 ? 'pos' : 'neg'}` }, `${fmt(pv.deltas.score)} score`))
+          : h('span', { class: 'dl-pv loading' }, 'Simulating…'));
+      })));
+  };
+  ui.repaintDilemma = paintDilemma;
   const deskContent = () => {
     const slotEls = Array.from({ length: max }, (_, i) => {
       const a = slots[i];
@@ -919,7 +1059,7 @@ function policyDesk(c) {
         const chosen = draft.slots.filter((x) => x.type === def.id).length;
         const full = draft.slots.length >= max;
         return h('button', {
-          class: `pcard${chosen ? ' chosen' : ''}`, disabled: full && !chosen, 'data-group': def.group,
+          class: `pcard${chosen ? ' chosen' : ''}`, disabled: full && !chosen, 'data-group': def.group, 'data-tilt': '',
           onclick: () => {
             if (draft.slots.length >= max || (chosen && def.id !== 'invest')) return;
             draft.slots.push(defaultParams(def, c));
@@ -934,7 +1074,14 @@ function policyDesk(c) {
         h('span', { class: 'pc-mark', 'aria-hidden': 'true' }, icon(def.id, 88, 'ico')));
       })));
     const pendingOp = locked?.ops?.find((x) => x.score == null);
+    paintDilemma();
+    const stepNow = locked ? 3 : draft.slots.length >= max ? 2 : 1;
+    const coach = h('ol', { class: 'coach' },
+      [['Read the briefing', 'done'], [`Make the call (${Math.min(draft.slots.length, max)}/${max})`, stepNow === 1 ? 'now' : 'done'], [locked ? 'Locked in' : 'Lock it in', locked ? 'done' : stepNow === 2 ? 'now' : '']]
+        .map(([label, cls], i) => h('li', { class: cls }, h('b', {}, i + 1), label)));
     return [
+      coach,
+      dilemmaBox,
       h('div', { class: 'desk-grid' },
         h('div', { class: 'stack' },
           h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, 'Cabinet agenda'), h('h2', {}, 'Your policies this round')), h('span', { class: 'small muted' }, `${max} per round`)),
@@ -1032,12 +1179,15 @@ function renderResolve() {
     : null;
 
   const adj = r.adjustments.filter((a) => !a.reason.endsWith('(cost)'));
+  const prevRanks = previousRanks();
   return h('div', { class: 'stack' },
     h('div', { class: 'panel resolve-head' },
       h('div', {}, h('div', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('h1', {}, e.title)),
       state.you?.isHost
         ? h('button', { class: 'accent', onclick: () => send({ type: 'next' }) }, last ? 'See final results →' : 'Next crisis →')
         : h('span', { class: 'muted small' }, 'Waiting for the host to continue…')),
+    c ? standingHero(c, prevRanks) : null,
+    medalsRow(r),
     c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null,
     h('div', { class: 'grid-2' },
       h('section', { class: 'stack' },
@@ -1053,7 +1203,62 @@ function renderResolve() {
         supplyPanel(r.statusBefore)),
       h('aside', { class: 'stack' },
         ops,
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true)))));
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks)))));
+}
+
+/** Rank of every country before this round's results (null in round 1). */
+function previousRanks() {
+  const hist = state.world.history;
+  if (hist.length < 3) return null;
+  const rows = leadershipRatings({ history: hist.slice(0, -1), spent: state.world.spent ?? {} }, {});
+  return Object.fromEntries(rows.map((x, i) => [x.country, i + 1]));
+}
+
+function moveBadge(now, before) {
+  if (!before || before === now) return h('span', { class: 'mv flat' }, '–');
+  return before > now ? h('span', { class: 'mv up' }, `▲${before - now}`) : h('span', { class: 'mv down' }, `▼${now - before}`);
+}
+
+function standingHero(c, prevRanks) {
+  const rows = currentRatings();
+  const i = rows.findIndex((x) => x.country === c);
+  const me = rows[i];
+  const lead = rows[0];
+  const gap = i === 0 ? (rows[1] ? me.total - rows[1].total : 0) : lead.total - me.total;
+  const rank = h('b', { class: 'sh-rank' }, '#', h('span', {}, String(i + 1)));
+  return h('section', { class: 'panel standing', style: `--cc:${countryOf(c).color}` },
+    h('div', { class: 'sh-main' }, h('div', { class: 'eyebrow' }, 'Your standing'), rank, h('span', { class: 'muted' }, `of ${rows.length}`), moveBadge(i + 1, prevRanks?.[c])),
+    h('div', { class: 'sh-side' },
+      h('div', {}, h('span', {}, 'Leadership rating'), h('b', { class: 'mono' }, fmt(me.total))),
+      h('div', {}, h('span', {}, i === 0 ? 'Lead over #2' : 'Behind the leader'), h('b', { class: 'mono' }, fmt(Math.abs(gap)))),
+      h('div', {}, h('span', {}, 'Rounds left'), h('b', { class: 'mono' }, String(state.totalRounds - state.round - 1)))),
+    h('p', { class: 'sh-note small' }, i === 0 ? 'You lead the world. Everyone is coming for you.' : `${countryOf(lead.country).short} leads. Close the gap of ${Math.abs(gap).toFixed(1)}.`));
+}
+
+/** Round medals: who did best (and worst) on each front this round. */
+function medalsRow(r) {
+  const now = state.world.metrics;
+  const before = r.before;
+  const ids = state.countries.map((x) => x.id);
+  const d = (cid, m) => now[cid][m] - before[cid][m];
+  const top = (m, sign = 1) => ids.reduce((best, cid) => (sign * d(cid, m) > sign * d(best, m) ? cid : best), ids[0]);
+  const medals = [
+    ['trophy', 'Crisis manager', 'Biggest overall gain', 'score', 1],
+    ['person', 'Clean hands', 'Best Ethics move', 'ethics', 1],
+    ['intel', 'Supply guardian', 'Best Supply security move', 'security', 1],
+    ['audit', 'Open book', 'Best Transparency move', 'transparency', 1],
+    ['warn', 'Hardest hit', 'Biggest overall loss', 'score', -1],
+  ].map(([ic, title, sub, m, sign]) => {
+    const cid = top(m, sign);
+    const cc = countryOf(cid);
+    const mine = cid === myCountry();
+    return h('div', { class: `medal${sign < 0 ? ' bad' : ''}${mine ? ' mine' : ''}`, style: `--cc:${cc.color}`, 'data-tilt': '' },
+      h('span', { class: 'medal-ico' }, icon(ic, 20)),
+      h('b', {}, title), h('span', { class: 'small muted' }, sub),
+      h('span', { class: 'medal-who' }, avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, mine ? h('span', { class: 'you-tag' }, 'You') : null),
+      h('span', { class: `mono ${d(cid, m) >= 0 ? 'pos' : 'neg'}` }, fmt(d(cid, m))));
+  });
+  return h('section', { class: 'medals' }, medals);
 }
 
 /** Provisional (or final) Leadership ratings, computed from the public history. */
@@ -1062,7 +1267,7 @@ function currentRatings() {
   return leadershipRatings({ history: state.world.history, spent: state.world.spent ?? {} }, {});
 }
 
-function ratingTable(compact) {
+function ratingTable(compact, prevRanks = null) {
   const rows = currentRatings();
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.total)));
   return h('table', { class: 'standings' },
@@ -1070,7 +1275,7 @@ function ratingTable(compact) {
     h('tbody', {}, rows.map((x, k) => {
       const cc = countryOf(x.country);
       return h('tr', { class: x.country === myCountry() ? 'me' : '' },
-        h('td', {}, h('span', { class: 'rank mono' }, k + 1), avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
+        h('td', {}, h('span', { class: 'rank mono' }, k + 1), prevRanks ? moveBadge(k + 1, prevRanks[x.country]) : null, ' ', avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
         compact ? null : h('td', { class: 'num' }, fmt(x.short)),
         compact ? null : h('td', { class: 'num' }, fmt(x.long)),
         compact ? null : h('td', { class: 'num' }, fmt(x.efficiency)),

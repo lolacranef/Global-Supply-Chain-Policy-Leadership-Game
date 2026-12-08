@@ -216,3 +216,17 @@ test('game theory: payoff matrices find equilibria; strategy profiles read the p
   assert.equal(prof.EU.id, 'cooperator');
   assert.equal(prof.US.id, 'aggressor');
 });
+
+test('every crisis dilemma option is two valid, distinct policies for every country', async () => {
+  const { normalizeActions } = await import('../shared/world/actions.js');
+  for (const e of EVENTS) {
+    assert.equal(e.dilemma.options.length, 3, e.id);
+    for (const c of COUNTRY_IDS) {
+      const rival = c === 'CN' ? 'US' : 'CN';
+      for (const o of e.dilemma.options) {
+        const acts = o.actions.map((a) => (a.target === '$rival' ? { ...a, target: rival } : a));
+        assert.doesNotThrow(() => normalizeActions(c, acts), `${e.id} / ${o.label} / ${c}`);
+      }
+    }
+  }
+});

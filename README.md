@@ -14,7 +14,7 @@ One person clicks **Create a room** and shares the 4-letter code or the invite l
 
 Each round:
 
-1. **A crisis breaks.** An intelligence briefing and a news ticker appear. There are 15 crises. In the default order the eight rounds are all disruptions and sourcing scandals:
+1. **A crisis breaks.** An intelligence briefing opens on a 3D globe that turns and zooms to the crisis site, and a news ticker starts. There are 15 crises. In the default order the eight rounds are all disruptions and sourcing scandals:
 
    | # | Crisis | Kind |
    | --- | --- | --- |
@@ -30,15 +30,17 @@ Each round:
    Longer or shuffled games also draw a Southeast Asian typhoon, a water dispute over Atacama lithium, investor disclosure demands, failing Western magnet makers, the AI chip race, a court ruling on U.S. tariffs and an inflation spike.
 
    During the round, a **Disruption watch** on your scorecard lists what is broken or risky in your own supply. That covers disrupted or blocked suppliers, high-risk sources you still import from, leaking bans and unmapped tiers. Click a line to see that chain on the map.
-2. **You study your supply chains.** The map shows where each stage of the chain sits (mine → processing → components) and how goods flow to you. Each flow is marked flowing, disrupted or blocked. The supplier-tier diagram shows each supplier's share, which suppliers carry a high labor-rights risk, and how much of your chain you **can't see yet**.
-3. **You enact two policies** in secret, choosing from:
+2. **You study your supply chains.** The 3D globe, flat map and supplier-tier views show where each stage of the chain sits (mine → processing → components) and how goods flow to you. Each flow is marked flowing, disrupted or blocked. The supplier-tier diagram shows each supplier's share, which suppliers carry a high labor-rights risk, and how much of your chain you **can't see yet**.
+3. **You make the call.** Each crisis comes with a **dilemma**: three ready-made responses (for example "Cut it off", "Clean it up" or "Secure supply"), each with a live projection of how it moves your four scores. The best projected response is marked. Pick one, or build your own plan. A three-step guide at the top (Read the briefing → Make the call → Lock it in) shows where you are.
+
+   Either way you **enact two policies** in secret, choosing from:
    - **Trade:** tariffs, export controls.
    - **Ethics:** forced-labor import bans, supply-chain due-diligence laws, supplier audits.
    - **Resilience:** reshoring or friend-shoring investment, stockpiles.
    - **Alliances:** the critical-minerals club, diplomacy.
    Each card shows a **projected impact** before you commit: the host simulates the world with and without your draft, this round and next.
 4. **You run the enforcement.** A forced-labor ban triggers a **customs document check**: compare three shipments' declarations with the verified records and flag the falsified fields. Due-diligence laws and audits trigger a **beneficial-ownership trace**: follow control through holding companies, nominees and dual-class shares to the real owner. How well you do sets how much banned goods leak through, or how deep the chain gets mapped.
-5. **The round resolves.** Every country's moves play out in a feed. The results show how each virtual leader deliberated, the fallout, your operation results and the running Leadership rating.
+5. **The round resolves.** A debrief screen plays, then your **standing**: your rank out of seven, how far it moved, and the gap to the leader. Five **round medals** go to whoever did best on overall score, Ethics, Supply security and Transparency, and to whoever was hardest hit. Every country's moves play out in a feed. The results also show how each virtual leader deliberated, the fallout, your operation results and the running Leadership rating with rank movement arrows.
 
 ### Game theory
 
@@ -168,9 +170,15 @@ The side that runs the hub is authoritative: the Node server, or the host's brow
 
 ## Design and credits
 
-The front end uses an editorial print style: cream paper, a deep-blue display serif (Instrument Serif), Archivo for text and Mrs Saint Delafield for the signature line, all from Google Fonts. The home page walks through where supply chains break and includes a sourcing watchlist drawn from the game's facility data. The intelligence briefings keep a dark situation-room look.
+The front end uses a dark cyber-intelligence style: a slowly drifting, grainy gradient background (cyan, violet, magenta and deep blue), glass panels, and Archivo in its extended heavy cut for display type (Google Fonts). Moving parts include:
 
-Photographs, shown in black and white:
+- a rotating 3D dot globe (canvas, no libraries) with supply routes, cargo pulses and pillars sized by global share;
+- briefing transitions when you enter a room, reach the results and reach the final assessment;
+- cards that tilt in 3D under the pointer.
+
+Motion is turned off for players who set reduced motion in their system.
+
+Photographs (currently not shown in the interface; kept in the repo with their credits):
 
 - `public/img/port-miami.jpg`: Aerial photograph of the Port of Miami container port, by James R. Tourtellotte, U.S. Customs and Border Protection. Public domain. [Source](https://commons.wikimedia.org/wiki/File:Aerial_photograph_of_the_Port_of_Miami_Container_Port.jpg)
 - `public/img/container-ship.jpg`: Container ship Passat Spring at Lyttelton, New Zealand, by Bernard Spragg. CC0. [Source](https://commons.wikimedia.org/wiki/File:PASSAT_SPRING_Container_Ship_(18671362921).jpg)

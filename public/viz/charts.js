@@ -5,16 +5,16 @@
 import { h, s, withTip, showTip, hideTip, countUp } from '../dom.js';
 import { icon } from './icons.js';
 
-const INK2 = '#4b5570';
-const GRID = '#e0d8c7';
-const AXIS = '#a89e86';
-const GOOD = '#2f7d3e';
-const CRIT = '#b8322f';
-const SURFACE = '#f6f2e9';
+const INK2 = '#93a4b8';
+const GRID = '#1f2c3b';
+const AXIS = '#3a4c61';
+const GOOD = '#0aac23';
+const CRIT = '#eb6263';
+const SURFACE = '#111a24';
 
 // Metric identity colors (validated as a categorical set on the cream paper surface;
 // every use is also labeled, so color never carries identity alone).
-export const METRIC_COLORS = { prosperity: '#a8701a', security: '#2f6fc0', transparency: '#0f8a6f', ethics: '#8a55c9' };
+export const METRIC_COLORS = { prosperity: '#c98f2a', security: '#3f8ff0', transparency: '#22a98c', ethics: '#a873e8' };
 export const METRIC_ICONS = { prosperity: 'chart', security: 'intel', transparency: 'audit', ethics: 'person' };
 
 /** 0-100 ring gauge that sweeps in from `from`. */
