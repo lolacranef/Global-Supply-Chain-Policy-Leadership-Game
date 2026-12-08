@@ -106,6 +106,7 @@ export function createGlobe(host, o) {
   let opts = o;
   let arcs = [];
   let nodes = [];
+  let flags = [];
   const cam = { lon: o.start?.[0] ?? 20, lat: Math.max(-35, Math.min(35, o.start?.[1] ?? 18)), zoom: o.zoom ?? 1 };
   let fly = null;
   let drag = null;
@@ -121,6 +122,7 @@ export function createGlobe(host, o) {
     opts = { ...opts, ...next };
     arcs = (opts.arcs ?? []).map((a, i) => ({ ...a, pts: arcPoints(a.from, a.to), phase: (i * 0.37) % 1 }));
     nodes = (opts.nodes ?? []).map((n) => ({ ...n, v: vec([n.lon, n.lat]) }));
+    flags = (opts.flags ?? []).map((f) => ({ ...f, v: vec([f.lon, f.lat]) }));
   };
   setData({});
 
@@ -274,6 +276,32 @@ export function createGlobe(host, o) {
       tops.push([sx1, sy1]);
     });
     frame.tops = tops;
+
+    // territory flags: who holds each chokepoint and mineral region
+    ctx.font = '700 10px ui-monospace, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+    for (const f of flags) {
+      const [x, y, z] = rot(...f.v);
+      if (z < 0.05) continue;
+      const fade = 0.4 + 0.6 * z;
+      const sx = cx + x * R;
+      const syy = cyy - y * R;
+      const top = syy - 22;
+      ctx.strokeStyle = `rgba(255,255,255,${0.8 * fade})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(sx, syy); ctx.lineTo(sx, top); ctx.stroke();
+      const tw = ctx.measureText(f.label).width + 10;
+      const wave = reduce ? 0 : Math.sin(t * 3 + sx * 0.05) * 1.5;
+      ctx.fillStyle = hexA(f.color, 0.95 * fade);
+      ctx.beginPath();
+      ctx.moveTo(sx, top); ctx.lineTo(sx + tw, top + wave); ctx.lineTo(sx + tw, top + 13 + wave); ctx.lineTo(sx, top + 13); ctx.closePath(); ctx.fill();
+      if (f.force) { ctx.strokeStyle = `rgba(255,93,108,${fade})`; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (f.mine) { ctx.strokeStyle = `rgba(255,255,255,${fade})`; ctx.lineWidth = 1.5; ctx.stroke(); }
+      ctx.fillStyle = '#fff';
+      ctx.fillText(f.label, sx + 5, top + 6.5 + wave / 2);
+      ctx.fillStyle = hexA(f.color, fade);
+      ctx.beginPath(); ctx.arc(sx, syy, 2.5, 0, Math.PI * 2); ctx.fill();
+    }
 
     // crisis target
     if (opts.target) {

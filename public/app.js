@@ -732,7 +732,7 @@ function maybeShowIntel() {
       h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: close }, 'Enter the situation room'))));
   document.body.append(overlay);
   requestAnimationFrame(() => {
-    const g = createGlobe(globeHost, { countries: state.countries, start: [e.focus[0] - 70, 10], target: e.focus, autoRotate: false, interactive: true, zoom: 0.9, label: `Globe turning to ${e.place}` });
+    const g = createGlobe(globeHost, { countries: state.countries, start: [e.focus[0] - 70, 10], target: e.focus, autoRotate: false, interactive: true, zoom: 0.9, label: `Globe turning to ${e.place}`, flags: territoryFlags(state.you?.country) });
     setTimeout(() => g.flyTo(e.focus, 1.9, 2200), 250);
   });
   // Teletype reveal.
@@ -1087,13 +1087,22 @@ function renderDecide() {
   }
   const ev = state.event;
   const played = state.world.history.length - 1;
-  const pawns = currentRatings().map((x) => ({ country: countryOf(x.country), pos: vpOf(x.total, played), vp: vpOf(x.total, played), mine: x.country === c }));
+  // Pawns move on their own when the next crisis is drawn: from last round's square to this one's.
+  const hopKey = `${state.code}:decide:${state.round}`;
+  const hopNow = played >= 1 && ui.boardHop !== hopKey;
+  ui.boardHop = hopKey;
+  const prevVp = hopNow ? previousVp(played) : {};
+  const pawns = currentRatings().map((x) => ({ country: countryOf(x.country), pos: vpOf(x.total, played), vp: vpOf(x.total, played), from: hopNow ? prevVp[x.country] : undefined, mine: x.country === c }));
   const myVp = pawns.find((p) => p.mine)?.vp ?? 0;
   const globeHost = h('div', { class: 'board-globe' });
   requestAnimationFrame(() => globeHost.isConnected && ev && createGlobe(globeHost, {
     countries: state.countries, start: [ev.focus[0] - 40, 12], target: ev.focus, autoRotate: false, zoom: 1.05, interactive: true, label: `Globe: ${ev.place}`,
     ...globeData(viewFor(), [ui.chain], c, state.countries, state.static.chains, 26),
+    flags: territoryFlags(c),
   }));
+  const held = heldTerritories();
+  if (held.length) globeHost.append(h('div', { class: 'terr-legend' }, h('b', {}, icon('territory', 12), ' Held territories'),
+    held.map((x) => h('span', { class: `tl-row${x.holder.id === c ? ' mine' : ''}`, style: `--cc:${x.holder.color}` }, h('i', {}), `${x.t.name}: ${x.holder.short}${x.mode === 'seize' ? ' (by force)' : ''}`))));
   ui.inspectSupply = () => openSheet('Your supply chain', h('div', { class: 'stack' }, narrator(supplyBeats(), { key: `${key}:supply` }), disruptionWatch(), supplyPanel(null)));
   const openRivals = () => openSheet('Your rivals', h('div', { class: 'stack' }, h('div', { class: 'flow-2' }, matrixPanel() ?? h('div'), leaders()), doctrineCard(c)));
 
@@ -1140,6 +1149,7 @@ function renderDecide() {
         h('button', { class: 'ghost', onclick: () => ui.inspectSupply() }, icon('globe', 15), ' Supply chain'),
         h('button', { class: 'ghost', onclick: openRivals }, icon('matrix', 15), ' Rivals'),
         h('button', { class: 'ghost', onclick: () => briefing(c) }, icon('intel', 15), ' Dossier'),
+        !locked && state.event?.dilemma && !ui.showHand ? h('button', { class: 'ghost to-hand', onclick: () => document.querySelector('.hand-area')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, icon('doc', 15), ` Your ${state.event.territory ? 4 : 3} cards ↓`) : null,
         !locked && state.event?.dilemma && ui.showHand ? h('button', { class: 'ghost', onclick: () => { ui.showHand = false; render(); } }, icon('doc', 15), ' Back to the 3 cards') : null),
       playBtn));
 }
@@ -1336,7 +1346,7 @@ function policyDesk(c) {
       const a = slots[i];
       if (!a) return h('div', { class: 'slot empty' }, h('span', { class: 'slot-n' }, i + 1), 'Select a policy card');
       const def = actionDef(a.type);
-      const op = locked?.ops?.find((x) => x.i === i);
+      const op = locked?.ops?.find((x) => x.i === i || x.also?.includes(i));
       return h('div', { class: 'slot' },
         h('div', { class: 'spread' },
           h('span', { class: 'slot-title' }, h('span', { class: 'slot-n' }, i + 1), icon(a.type, 16), def.label),
@@ -1613,8 +1623,7 @@ function renderResolve() {
       render: () => {
         const hist = state.world.history;
         const played = hist.length - 1;
-        const prevRows = hist.length >= 3 ? leadershipRatings({ history: hist.slice(0, -1), spent: state.world.spent ?? {} }, {}) : state.countries.map((x) => ({ country: x.id, total: 0 }));
-        const prevVp = Object.fromEntries(prevRows.map((x) => [x.country, vpOf(x.total, played - 1)]));
+        const prevVp = previousVp(played);
         const firstTime = ui.hopped !== `${state.code}:${state.round}`;
         ui.hopped = `${state.code}:${state.round}`;
         const pawns = currentRatings().map((x) => ({ country: countryOf(x.country), pos: vpOf(x.total, played), vp: vpOf(x.total, played), from: firstTime ? prevVp[x.country] : undefined, mine: x.country === c }));
@@ -1707,6 +1716,20 @@ function boardBeats(c) {
     i > 0 ? { big: `You are ${(rows[0].total - rows[i].total).toFixed(1)} points behind.`, small: `${state.totalRounds - state.round - 1} rounds left to close it.`, graphic: bigNum((rows[0].total - rows[i].total).toFixed(1), 'warn'), tone: 'warn' } : null,
     i === 0 ? { big: 'Stay on top.', small: `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
   ].filter(Boolean);
+}
+
+/** Territories someone holds, with their holder, for the globe and its key. */
+function heldTerritories() {
+  const held = state.world?.territories ?? {};
+  return (state.static.territories ?? []).filter((t) => held[t.id]?.holder).map((t) => ({ t, holder: countryOf(held[t.id].holder), mode: held[t.id].mode }));
+}
+const territoryFlags = (c) => heldTerritories().map((x) => ({ lon: x.t.loc[0], lat: x.t.loc[1], color: x.holder.color, label: x.holder.short, force: x.mode === 'seize', mine: x.holder.id === c }));
+
+/** Each country's board square before the latest round was scored. */
+function previousVp(played) {
+  const hist = state.world.history;
+  const rows = hist.length >= 3 ? leadershipRatings({ history: hist.slice(0, -1), spent: state.world.spent ?? {} }, {}) : state.countries.map((x) => ({ country: x.id, total: 0 }));
+  return Object.fromEntries(rows.map((x) => [x.country, vpOf(x.total, played - 1)]));
 }
 
 /** Rank of every country before this round's results (null in round 1). */

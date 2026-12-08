@@ -253,14 +253,17 @@ export class Room {
       throw new GameError(err.message);
     }
     // Enforcement policies send the player into an operation; its result sets their strength.
+    // One operation per kind: an audit plus a disclosure law share a single ownership trace.
     const ops = [];
     list.forEach((a, i) => {
       const kind = opKind(a.type);
       if (!kind) return;
+      const same = ops.find((x) => x.kind === kind);
+      if (same) return void same.also.push(i);
       let chain = a.chain;
       if (a.type === 'dueDiligence') chain = this.world.leastMapped(p.country);
       if (!chain || chain === 'all') chain = CHAIN_IDS[Math.floor(this.rng() * CHAIN_IDS.length)];
-      ops.push({ i, kind, chain, score: null });
+      ops.push({ i, also: [], kind, chain, score: null });
     });
     this.decisions[p.country] = { actions: list, lockedBy: p.name, ops };
     this.touch();
@@ -354,7 +357,7 @@ export class Room {
         const d = this.decisions[c];
         // An operation the player never finished counts as a weak one.
         actions[c] = d.actions.map((a, i) => {
-          const op = d.ops.find((x) => x.i === i);
+          const op = d.ops.find((x) => x.i === i || x.also?.includes(i));
           return op ? { ...a, op: op.score ?? MISSED_OP } : a;
         });
         opResults[c] = d.ops.map((x) => ({ kind: x.kind, chain: x.chain, score: x.score ?? MISSED_OP, missed: x.score == null }));

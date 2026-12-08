@@ -212,3 +212,16 @@ test('final results rank leaders on short-term, long-term and efficiency, with s
   assert.ok(f.outcome.title && f.outcome.text);
   assert.ok(room.snapshotFor(a.id).pressures.US.length === 5, 'Trump profile gauges');
 });
+
+test('an audit plus a disclosure law share one ownership trace', () => {
+  const { room, a, b } = setup();
+  room.start(a.id);
+  room.submit(a.id, [{ type: 'audit', chain: 'battery' }, { type: 'dueDiligence' }]);
+  const d = room.decisions.EU;
+  assert.equal(d.ops.length, 1, 'one operation, not two');
+  assert.deepEqual(d.ops[0].also, [1]);
+  room.reportOp(a.id, 0, 0.9);
+  assert.ok(room.isReady('EU'), 'one trace finishes the turn');
+  room.submit(b.id, TWO);
+  assert.equal(room.phase, 'resolve');
+});
