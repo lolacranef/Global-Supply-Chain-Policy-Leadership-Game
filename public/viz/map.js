@@ -8,7 +8,7 @@ import { s, h, withTip } from '../dom.js';
 import { COUNTRY_PATHS, MAP } from './map-data.js';
 import { project } from './project.js';
 
-const NEUTRAL_NODE = '#7d8fa5';
+const NEUTRAL_NODE = '#8d8674';
 const STATUS = { critical: '#dc3c3d', warning: '#fbb315' };
 const STATUS_TEXT = {
   own: 'Your own facility', ok: 'Supplying you', tariffed: 'Supplying you (tariffed)', disrupted: 'Disrupted: reduced output',
@@ -59,12 +59,9 @@ export function renderMap(o) {
   const uid = Math.random().toString(36).slice(2, 7);
   svg.append(s('defs', {},
     s('radialGradient', { id: `sea-${uid}`, cx: '50%', cy: '42%', r: '75%' },
-      s('stop', { offset: '0%', 'stop-color': '#12263a' }), s('stop', { offset: '100%', 'stop-color': '#081019' })),
+      s('stop', { offset: '0%', 'stop-color': '#e9e3d5' }), s('stop', { offset: '100%', 'stop-color': '#dcd3c0' })),
     s('linearGradient', { id: `trail-${uid}`, x1: 0, y1: 0, x2: 1, y2: 0 },
-      s('stop', { offset: '0%', 'stop-color': '#dfe9f3', 'stop-opacity': 0 }), s('stop', { offset: '100%', 'stop-color': '#dfe9f3', 'stop-opacity': 0.9 })),
-    s('filter', { id: `glow-${uid}`, x: '-50%', y: '-50%', width: '200%', height: '200%' },
-      s('feGaussianBlur', { stdDeviation: 2.2, result: 'b' }),
-      s('feMerge', {}, s('feMergeNode', { in: 'b' }), s('feMergeNode', { in: 'SourceGraphic' })))));
+      s('stop', { offset: '0%', 'stop-color': '#24509a', 'stop-opacity': 0 }), s('stop', { offset: '100%', 'stop-color': '#24509a', 'stop-opacity': 0.85 }))));
   svg.append(s('rect', { x: 0, y: 0, width: MAP.width, height: MAP.height, class: 'ocean', rx: 10, fill: `url(#sea-${uid})` }));
   // Graticule: every 30° of longitude, 20° of latitude.
   const grat = s('g', { class: 'graticule' });
@@ -136,8 +133,6 @@ export function renderMap(o) {
       addFlow(pos.get(n.id), dest, n.share * (blocked ? 1 : n.a), blocked ? 'blocked' : n.status === 'disrupted' ? 'disrupted' : 'ok', 0.8);
     }
   }
-  flows.setAttribute('filter', `url(#glow-${uid})`);
-  cargo.setAttribute('filter', `url(#glow-${uid})`);
   svg.append(flows);
   svg.append(cargo);
 

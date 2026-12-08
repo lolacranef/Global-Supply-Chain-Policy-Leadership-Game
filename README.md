@@ -1,6 +1,6 @@
 # Global Supply Chain Policy & Leadership Game
 
-A multiplayer strategy game about supply chains, transparency and ethical sourcing. Each player (or team) governs a country: the U.S., China, the EU, Canada, Mexico, India or Japan. Every round a crisis hits one of four supply chains: EV batteries, rare-earth magnets, semiconductors or solar panels. Countries set policy at the same time, and the effects ripple across an animated world map.
+A multiplayer strategy game about supply-chain disruption and ethical sourcing. Each player (or team) governs a country: the U.S., China, the EU, Canada, Mexico, India or Japan. Every round a crisis hits one of four supply chains: EV batteries, rare-earth magnets, semiconductors or solar panels. Countries set policy at the same time, and the effects ripple across an animated world map.
 
 > Hypothetical simulation. Facility shares, risk levels, events and leader behavior are illustrative judgments built from public reporting and open-source leadership profiles. They are not predictions or findings about real companies.
 
@@ -14,7 +14,22 @@ One person clicks **Create a room** and shares the 4-letter code or the invite l
 
 Each round:
 
-1. **A crisis breaks.** An event card and a news ticker appear. Crises include child labor found in cobalt mines, rare-earth export licensing, shipping chokepoints, a typhoon over chip packaging plants, and new disclosure rules.
+1. **A crisis breaks.** An intelligence briefing and a news ticker appear. There are 15 crises. In the default order the eight rounds are all disruptions and sourcing scandals:
+
+   | # | Crisis | Kind |
+   | --- | --- | --- |
+   | 1 | Child labor found in cobalt mines (Katanga, DR Congo) | Ethical sourcing |
+   | 2 | Beijing tightens rare-earth licensing | Disruption |
+   | 3 | Red Sea and Hormuz shipping disrupted | Logistics |
+   | 4 | Solar polysilicon tied to forced labor (Xinjiang) | Ethical sourcing |
+   | 5 | Earthquake halts Taiwan’s chip fabs | Disruption |
+   | 6 | Debt bondage at chip test plants (Penang) | Ethical sourcing |
+   | 7 | China restricts gallium and germanium exports | Disruption |
+   | 8 | Conflict rare earths from Myanmar (Kachin) | Ethical sourcing |
+
+   Longer or shuffled games also draw a Southeast Asian typhoon, a water dispute over Atacama lithium, investor disclosure demands, failing Western magnet makers, the AI chip race, a court ruling on U.S. tariffs and an inflation spike.
+
+   During the round, a **Disruption watch** on your scorecard lists what is broken or risky in your own supply. That covers disrupted or blocked suppliers, high-risk sources you still import from, leaking bans and unmapped tiers. Click a line to see that chain on the map.
 2. **You study your supply chains.** The map shows where each stage of the chain sits (mine → processing → components) and how goods flow to you. Each flow is marked flowing, disrupted or blocked. The supplier-tier diagram shows each supplier's share, which suppliers carry a high labor-rights risk, and how much of your chain you **can't see yet**.
 3. **You enact two policies** in secret, choosing from:
    - **Trade:** tariffs, export controls.
@@ -101,7 +116,7 @@ The client detects the mode itself. If the Node server answers `/healthz`, the c
 
 | Setting | Options |
 | --- | --- |
-| Length | 1 to 10 rounds (default 8) |
+| Length | 1 to 15 rounds (default 8) |
 | Time to decide | No timer (host resolves), 1, 1.5, 2, 3 or 5 minutes |
 | Crisis order | Fixed or shuffled |
 
@@ -150,3 +165,13 @@ The side that runs the hub is authoritative: the Node server, or the host's brow
 - Operation scores are reported by each player's browser, so a determined player could fake them. Use the Node server and trusted players for competitive play.
 - In P2P mode the host's browser runs the Monte Carlo simulations, about one second per round.
 - All companies, vessels and owners in the operations are fictional.
+
+## Design and credits
+
+The front end uses an editorial print style: cream paper, a deep-blue display serif (Instrument Serif), Archivo for text and Mrs Saint Delafield for the signature line, all from Google Fonts. The home page walks through where supply chains break and includes a sourcing watchlist drawn from the game's facility data. The intelligence briefings keep a dark situation-room look.
+
+Photographs, shown in black and white:
+
+- `public/img/port-miami.jpg`: Aerial photograph of the Port of Miami container port, by James R. Tourtellotte, U.S. Customs and Border Protection. Public domain. [Source](https://commons.wikimedia.org/wiki/File:Aerial_photograph_of_the_Port_of_Miami_Container_Port.jpg)
+- `public/img/container-ship.jpg`: Container ship Passat Spring at Lyttelton, New Zealand, by Bernard Spragg. CC0. [Source](https://commons.wikimedia.org/wiki/File:PASSAT_SPRING_Container_Ship_(18671362921).jpg)
+

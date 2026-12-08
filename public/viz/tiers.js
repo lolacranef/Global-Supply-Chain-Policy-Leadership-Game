@@ -27,7 +27,7 @@ export function renderTiers({ view, chain, countries, chainMeta, tierLabels, ris
   const svg = s('svg', { viewBox: `0 0 ${W} ${H0}`, class: 'tiers', role: 'img', 'aria-label': `Supplier tiers for ${chainMeta.name}` });
   svg.append(s('defs', {},
     s('pattern', { id: 'hatch', width: 8, height: 8, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' },
-      s('rect', { width: 8, height: 8, fill: '#16212d' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#2b3a4c', 'stroke-width': 3 }))));
+      s('rect', { width: 8, height: 8, fill: '#efe8da' }), s('line', { x1: 0, y1: 0, x2: 0, y2: 8, stroke: '#d9cfba', 'stroke-width': 3 }))));
 
   const blocks = [[], [], []];
   for (let st = 0; st < 3; st++) {
@@ -91,7 +91,7 @@ export function renderTiers({ view, chain, countries, chainMeta, tierLabels, ris
         continue;
       }
       const n = b.n;
-      const color = colorOf[n.owner] ?? '#7d8fa5';
+      const color = colorOf[n.owner] ?? '#8d8674';
       const g = s('g', { class: `tier-block st-${n.status}`, tabindex: 0 },
         s('rect', { x, y: b.y, width: COL_W, height: b.h, rx: 6, class: 'tb-bg' }),
         s('rect', { x, y: b.y, width: 6, height: b.h, rx: 2, fill: color }),

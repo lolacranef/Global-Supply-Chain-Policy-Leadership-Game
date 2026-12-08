@@ -1,7 +1,7 @@
 import { fill, h, hideTip, withTip, countUp } from './dom.js';
 import { detectMode, ServerTransport, HostTransport, GuestTransport } from './net.js';
 import { World, METRIC_LABELS } from './shared/world/sim.js';
-import { COUNTRIES, REGIONS, CHAINS, RISK_HIGH } from './shared/world/data.js';
+import { COUNTRIES, REGIONS, CHAINS, RISK_HIGH, NODES, ownerName } from './shared/world/data.js';
 import { leadershipRatings } from './shared/world/scoring.js';
 import { renderMap, mapLegend } from './viz/map.js';
 import { renderTiers, inkOn } from './viz/tiers.js';
@@ -284,7 +284,7 @@ function copyInvite() {
 function renderHome() {
   const params = new URLSearchParams(location.search);
   const presetCode = (params.get('room') || '').toUpperCase();
-  const nameInput = h('input', { id: 'name', maxlength: 24, placeholder: 'Your name', autocomplete: 'nickname', value: localStorage.getItem(NAME_KEY) || '' });
+  const nameInput = h('input', { id: 'name', class: 'sig-input', maxlength: 24, placeholder: 'sign your name', 'aria-label': 'Your name', autocomplete: 'nickname', value: localStorage.getItem(NAME_KEY) || '' });
   const codeInput = h('input', { class: 'code-input', maxlength: 4, placeholder: 'CODE', value: presetCode, 'aria-label': 'Room code' });
   const getName = () => {
     const name = nameInput.value.trim();
@@ -331,51 +331,127 @@ function renderHome() {
   drawDemo();
   restart();
 
-  const feature = (ic, title, text, tone) => h('div', { class: 'feature', style: `--tone:${tone}` }, h('span', { class: 'feature-ico' }, icon(ic, 20)), h('div', {}, h('b', {}, title), h('span', {}, text)));
-  return h('div', { class: 'stack' },
-    h('section', { class: 'hero' },
-      h('div', { class: 'stack' },
-        h('div', { class: 'eyebrow' }, icon('globe', 14), ' Multiplayer strategy simulation'),
-        h('h1', {}, 'Govern a country through a decade of ', h('span', { class: 'hl' }, 'supply-chain shocks'), '.'),
-        h('p', { class: 'lead' },
-          'Lead the U.S., China, the EU, Canada, Mexico, India or Japan. Each round a crisis hits the battery, magnet, chip or solar supply chain. ',
-          'Set trade, ethics and resilience policy, run enforcement operations, and outmaneuver rival leaders who plan by simulation.'),
-        statStrip(),
-        h('div', { class: 'features' },
-          feature('dice', 'Leaders that simulate', 'Computer-run leaders test every plan across dozens of possible futures, shaped by their persona.', '#22a98c'),
-          feature('matrix', 'Game theory, live', 'Each round shows your standoff with a rival as a payoff matrix, with its Nash equilibrium.', '#3f8ff0'),
-          feature('doc', 'Field operations', 'Enforce bans with customs document checks; trace hidden owners behind suppliers.', '#c98f2a'),
-          feature('trophy', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.', '#a873e8'))),
-      h('div', { class: 'panel stack join-panel' },
-        h('h3', {}, 'Enter the situation room'),
-        h('label', { class: 'field' }, 'Your name', nameInput),
-        presetCode
-          ? h('div', { class: 'stack' },
-              h('div', { class: 'row' }, codeInput, h('button', { class: 'primary grow', onclick: join }, `Join room ${presetCode}`)),
-              h('div', { class: 'divider' }, 'or'),
-              h('button', { onclick: create }, 'Create a new room'))
-          : h('div', { class: 'stack' },
-              h('button', { class: 'primary', onclick: create, style: 'width:100%' }, 'Create a room'),
-              h('div', { class: 'divider' }, 'or join one'),
-              h('div', { class: 'row' }, codeInput, h('button', { class: 'grow', onclick: join }, 'Join'))),
-        h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
-        mode === 'p2p'
-          ? h('p', { class: 'small muted' }, 'Peer-to-peer mode: whoever creates the room hosts it from their browser tab, and other players connect to them directly.')
-          : null)),
+  const feature = (n, title, text) => h('div', { class: 'feature' }, h('span', { class: 'feature-n' }, n), h('b', {}, title), h('span', {}, text));
+  const title = h('h1', { class: 'masthead-title' }, h('span', {}, 'Supply Chain Disruption'));
+  fitToWidth(title);
+  return h('div', { class: 'stack home' },
+    h('section', { class: 'masthead' },
+      h('div', { class: 'masthead-kicker' },
+        h('span', {}, 'Global supply chains'), h('span', {}, 'Disruption · Ethical sourcing · Trade policy'), h('span', {}, 'A multiplayer strategy game')),
+      title,
+      h('div', { class: 'masthead-cols' },
+        h('p', { class: 'caps justify' }, 'Every battery, magnet, chip and solar panel starts in a mine. Somewhere between the mine and the market, something is breaking.'),
+        h('div', { class: 'sign-col' },
+          h('label', { class: 'signature' }, h('span', { class: 'caps' }, 'By:'), nameInput),
+          presetCode
+            ? h('div', { class: 'stack tight' },
+                h('div', { class: 'row' }, codeInput, h('button', { class: 'primary grow', onclick: join }, `Join room ${presetCode}`)),
+                h('button', { class: 'ghost', onclick: create }, 'Create a new room'))
+            : h('div', { class: 'stack tight' },
+                h('button', { class: 'primary', onclick: create, style: 'width:100%' }, 'Create a room'),
+                h('div', { class: 'row' }, codeInput, h('button', { class: 'grow', onclick: join }, 'Join with code'))),
+          h('div', { class: 'banner-warn', id: 'conn-banner', hidden: !connText && (connected || mode !== 'server') }, connText || 'Connecting to the game server…'),
+          mode === 'p2p'
+            ? h('p', { class: 'small muted' }, 'Peer-to-peer: whoever creates the room hosts it from their browser tab; other players connect to them directly.')
+            : null),
+        h('p', { class: 'caps justify' }, 'Lead a nation through eight crises: blockades, export controls, disasters and sourcing scandals from child labor to forced labor. Map hidden suppliers, enforce bans at the border, rebuild capacity, and answer for what your economy buys.'))),
+    h('figure', { class: 'plate' },
+      h('img', { src: 'img/port-miami.jpg', alt: 'Aerial view of a container port: cargo ships berthed under gantry cranes beside stacked containers', loading: 'eager' }),
+      h('figcaption', {}, h('span', {}, 'Fig. 1. Container terminal, Port of Miami.'), h('span', {}, 'Photo: James R. Tourtellotte, U.S. Customs and Border Protection. Public domain.'))),
+    statStrip(),
+    breaksSection(),
+    watchlistSection(),
     h('section', { class: 'panel map-panel' },
-      h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, h('i', { class: 'live-dot' }), 'Live model'), h('h2', { class: 'map-title' }, 'Global supply chains, today')), h('div', { class: 'chain-pills' }, caption)),
+      h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, h('i', { class: 'live-dot' }), 'III · Live model'), h('h2', { class: 'map-title' }, 'Follow the supply, mine to market')), h('div', { class: 'chain-pills' }, caption)),
       stages,
       h('div', { class: 'map-frame' }, mapBox),
-      mapLegend()));
+      mapLegend()),
+    h('div', { class: 'ed-head compact' }, h('span', { class: 'ed-num' }, 'IV'), h('h2', {}, 'How the game works')),
+    h('div', { class: 'features' },
+      feature('01', 'A crisis every round', 'Each round opens with an intelligence briefing on a disruption or sourcing scandal somewhere in the chain.'),
+      feature('02', 'Field operations', 'Enforce bans with customs document checks; trace the hidden owners behind suppliers.'),
+      feature('03', 'Rivals that simulate', 'Computer-run leaders test their plans across simulated futures; a payoff matrix shows your standoff with a rival.'),
+      feature('04', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.')));
+}
+
+/** Scale a one-line display heading so it spans its container exactly. */
+function fitToWidth(el) {
+  const fit = () => {
+    if (!el.isConnected) return window.removeEventListener('resize', fit);
+    const span = el.firstChild;
+    el.style.fontSize = '100px';
+    const w = el.clientWidth;
+    const sw = span.getBoundingClientRect().width;
+    if (w && sw) el.style.fontSize = `${(100 * w) / sw * 0.995}px`;
+  };
+  requestAnimationFrame(fit);
+  document.fonts?.ready.then(fit);
+  window.addEventListener('resize', fit);
+}
+
+/** The most concentrated stage in the model: one country's share of a chain stage. */
+function topConcentration() {
+  let best = { share: 0 };
+  for (const ch of CHAINS) {
+    for (let st = 0; st < 3; st++) {
+      const by = {};
+      for (const n of NODES) if (n.chain === ch.id && n.stage === st) by[n.owner] = (by[n.owner] ?? 0) + n.share;
+      for (const [owner, share] of Object.entries(by)) if (share > best.share) best = { share, owner, chain: ch, stage: ch.stages[st] };
+    }
+  }
+  return best;
 }
 
 function statStrip() {
-  const items = [[CHAINS.length, 'critical supply chains'], [COUNTRIES.length, 'competing leaders'], [8, 'rounds of crises'], [36, 'simulated playouts per AI decision']];
-  return h('div', { class: 'stat-strip' }, items.map(([n, label]) => {
-    const b = h('b', { class: 'mono' }, '0');
+  const top = topConcentration();
+  const items = [
+    [CHAINS.length, '', 'critical supply chains'],
+    [NODES.length, '', 'mines, refineries and plants on the map'],
+    [NODES.filter((n) => n.risk >= RISK_HIGH).length, '', 'sites with high labor-rights risk'],
+    [Math.round(top.share * 100), '%', `of ${top.stage.toLowerCase()} in one country (${ownerName(top.owner)})`],
+  ];
+  return h('div', { class: 'stat-strip' }, items.map(([n, unit, label]) => {
+    const b = h('span', {}, '0');
     queueMicrotask(() => countUp(b, 0, n, 0, 1100));
-    return h('div', {}, b, h('span', {}, label));
+    return h('div', {}, h('b', {}, b, unit), h('span', {}, label));
   }));
+}
+
+const shareOf = (chain, stage, owner) => NODES.filter((n) => n.chain === chain && n.stage === stage && n.owner === owner).reduce((a, n) => a + n.share, 0);
+
+function breaksSection() {
+  const pc = (x) => `${Math.round(x * 100)}%`;
+  const item = (n, title, text, example) => h('div', { class: 'break' },
+    h('span', { class: 'feature-n' }, n), h('b', {}, title), h('p', {}, text), h('p', { class: 'break-ex' }, h('span', {}, 'In the game: '), example));
+  return h('section', { class: 'ed-section' },
+    h('div', { class: 'ed-head' }, h('span', { class: 'ed-num' }, 'I'), h('h2', {}, 'Where supply chains break'),
+      h('p', { class: 'caps justify' }, 'Disruption rarely starts where the shortage shows up. It starts at a strait, a refinery, a licence office or a flooded industrial park, often several tiers away from the buyer.')),
+    h('div', { class: 'breaks' },
+      item('01', 'Chokepoints', 'A handful of straits carry most of the freight between Asia and Europe. Close one and ships detour for weeks.', 'attacks in the Red Sea and Hormuz cut Asian imports to 75%.'),
+      item('02', 'Concentration', `In this model one country refines ${pc(shareOf('battery', 1, 'CN'))} of battery materials and separates ${pc(shareOf('magnet', 1, 'CN'))} of rare earths.`, 'a single licensing change slows a whole chain.'),
+      item('03', 'Export controls', 'Governments turn chokepoints into leverage: licences, quotas and outright bans on strategic materials.', 'rare-earth licensing, gallium and germanium restrictions.'),
+      item('04', 'Disasters', 'When production clusters in one region, a local typhoon or earthquake becomes a global shortage.', 'a typhoon floods Malaysian and Vietnamese plants; an earthquake stops Taiwan’s fabs.'),
+      item('05', 'Hidden tiers', 'Most importers see only their direct suppliers. The mine, two or three tiers down, stays invisible until it is a headline.', 'unmapped suppliers appear as fog on your map until you audit them.')));
+}
+
+function watchlistSection() {
+  const rows = NODES.filter((n) => n.note && n.risk >= 0.3).sort((a, b) => b.risk - a.risk);
+  return h('section', { class: 'ed-section' },
+    h('div', { class: 'ed-head' }, h('span', { class: 'ed-num' }, 'II'), h('h2', {}, 'The ethical sourcing problem'),
+      h('p', { class: 'caps justify' }, 'Cheap inputs can carry hidden costs: child labor, forced labor, debt bondage, conflict financing and damage to land and water. Importers answer for what flows in, whether or not they can see it.')),
+    h('div', { class: 'watch-wrap' },
+      h('table', { class: 'watchlist' },
+        h('caption', {}, 'Sourcing watchlist: sites in the game flagged for labor, human-rights or environmental risk'),
+        h('thead', {}, h('tr', {}, h('th', {}, 'Site'), h('th', {}, 'Supply chain'), h('th', {}, 'Issue'), h('th', { class: 'num' }, 'Risk'))),
+        h('tbody', {}, rows.map((n) => {
+          const ch = CHAINS.find((c) => c.id === n.chain);
+          return h('tr', { class: n.risk >= RISK_HIGH ? 'hot' : '' },
+            h('td', {}, h('b', {}, n.label.split(',')[0]), h('span', { class: 'muted' }, ` ${n.label.split(',')[1]?.trim() ?? ''}, ${ownerName(n.owner)}`)),
+            h('td', {}, icon(n.chain, 14), ` ${ch.name}`, h('span', { class: 'muted' }, ` · ${ch.stages[n.stage]}`)),
+            h('td', {}, n.note),
+            h('td', { class: 'num' }, h('span', { class: 'risk-meter' }, h('i', { style: `width:${Math.round(n.risk * 100)}%` })), h('span', { class: 'mono' }, `${Math.round(n.risk * 100)}%`)));
+        }))),
+      h('p', { class: 'small muted' }, 'Risk: an illustrative likelihood that output involves forced or child labor or severe abuses. Tools in the game: forced-labor import bans (enforced with customs document checks), supplier audits and due-diligence laws (with beneficial-ownership traces), and the critical-minerals club’s shared supplier maps.')));
 }
 
 // ---------- lobby ----------
@@ -413,7 +489,11 @@ function renderLobby() {
     h('option', { value: 'fixed', selected: s0.order === 'fixed' }, 'Fixed order'),
     h('option', { value: 'shuffle', selected: s0.order === 'shuffle' }, 'Shuffled'));
 
-  return h('div', { class: 'grid-2' },
+  return h('div', { class: 'stack' },
+    h('figure', { class: 'plate slim' },
+      h('img', { src: 'img/container-ship.jpg', alt: 'A container ship loaded with containers under gantry cranes at a terminal' }),
+      h('figcaption', {}, h('span', {}, `Fig. 2. Room ${state.code}: the cabinet assembles.`), h('span', {}, 'Photo: Bernard Spragg, Lyttelton, New Zealand. CC0.'))),
+    h('div', { class: 'grid-2' },
     h('section', { class: 'stack' },
       h('div', { class: 'panel stack' },
         h('div', { class: 'spread' },
@@ -446,7 +526,7 @@ function renderLobby() {
         h('label', { class: 'field' }, 'Time to decide each round', timerSel),
         h('label', { class: 'field' }, 'Crisis order', orderSel),
         isHost ? null : h('p', { class: 'muted small' }, 'Only the host can change settings.')),
-      howJudged()));
+      howJudged())));
 }
 
 function howJudged() {
@@ -475,7 +555,7 @@ function maybeShowIntel() {
     setTimeout(() => overlay.remove(), 250);
   };
   const overlay = h('div', { class: 'intel-overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Intelligence briefing: ${e.title}` },
-    h('div', { class: 'intel-panel' },
+    h('div', { class: 'intel-panel dark' },
       h('div', { class: 'intel-head' },
         h('span', { class: 'classif' }, 'Priority intelligence'),
         h('span', { class: 'mono muted' }, `Round ${state.round + 1} / ${state.totalRounds} · ${e.category}`)),
@@ -545,7 +625,7 @@ function maybeRunOp() {
 function intelCard() {
   const e = state.event;
   if (!e) return null;
-  return h('article', { class: 'panel intel-card' },
+  return h('article', { class: 'panel intel-card dark' },
     h('div', { class: 'intel-card-map' }, intelMap(e.focus, { zoom: 2.4 }), h('div', { class: 'intel-place' }, icon(e.art, 14), ` ${e.place ?? ''}`)),
     h('div', { class: 'intel-card-body' },
       h('div', { class: 'row' }, h('span', { class: 'badge cat' }, e.category), h('span', { class: 'small muted' }, `Round ${state.round + 1} of ${state.totalRounds}`)),
@@ -694,7 +774,8 @@ function renderDecide() {
         h('div', { class: 'spread' }, h('h3', {}, c ? `${countryOf(c).name} · scorecard` : 'World leaders'), timer),
         c ? kpiRow(c, null) : leaderRoster(),
         c && state.myAgenda ? h('div', { class: 'agenda-strip' }, icon('target', 15), h('span', {}, h('b', {}, 'Secret agenda: '), state.myAgenda.text), h('span', { class: `badge ${state.myAgenda.met ? '' : 'pending'}` }, state.myAgenda.met ? 'On track' : 'Not yet')) : null,
-        c ? h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)) : null)),
+        c ? h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)) : null,
+        c ? disruptionWatch() : null)),
     c ? policyDesk(c) : h('div', { class: 'panel' }, h('p', {}, 'You’re observing. Pick a country in the lobby next game, or follow along here.')),
     h('div', { class: 'grid-2' },
       supplyPanel(null),
@@ -702,6 +783,38 @@ function renderDecide() {
         c ? matrixPanel() : null,
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leaders'), leaderRoster()),
         state.you?.isHost ? h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'resolve' }) }, 'Resolve the round now (host)') : null)));
+}
+
+/** Everything currently broken or risky in your own supply, most severe first. */
+function disruptionWatch() {
+  const v = viewFor();
+  const items = [];
+  const chainName = (id) => chainMeta(id).name;
+  const pc = (x) => `${Math.round(x * 100)}%`;
+  for (const n of v.nodes) {
+    if (n.owner === v.country || n.share < 0.03) continue;
+    const where = `${n.label} (${n.ownerName})`;
+    if (n.status === 'controlled') items.push({ sev: 3, kind: 'Blocked', chain: n.chain, text: `${where}: cut off by export controls` });
+    else if (n.status === 'disrupted') items.push({ sev: n.a < 0.6 ? 3 : 2, kind: 'Disrupted', chain: n.chain, text: `${where}: running at ${pc(n.a)}` });
+    if (n.risk >= state.static.riskHigh && n.a > 0) {
+      if (n.status === 'leaking') items.push({ sev: 2, kind: 'Leaking', chain: n.chain, text: `${where}: your ban leaks; about ${pc(n.leak ?? 0)} still slips through` });
+      else if (n.status !== 'banned') items.push({ sev: n.flagged ? 3 : 2, kind: n.flagged ? 'Flagged' : 'Labor risk', chain: n.chain, text: `${where}: you still import from a site with ${pc(n.risk)} labor-rights risk${n.flagged ? ', now public' : ''}` });
+    }
+  }
+  for (const f of v.hidden) {
+    if (f.share >= 0.1) items.push({ sev: 1, kind: 'Unmapped', chain: f.chain, text: `${chainMeta(f.chain).stages[f.stage]} (${chainName(f.chain)}): ${pc(f.share)} from suppliers you can’t see` });
+  }
+  items.sort((a, b) => b.sev - a.sev);
+  const shown = items.slice(0, 6);
+  return h('div', { class: 'watch' },
+    h('div', { class: 'spread' }, h('h4', {}, 'Disruption watch'), h('span', { class: 'small muted' }, items.length ? `${items.length} issue${items.length > 1 ? 's' : ''} in your supply` : 'All clear')),
+    items.length
+      ? h('ul', {}, shown.map((it) => h('li', { class: `sev-${it.sev}` },
+          h('span', { class: 'w-kind' }, it.kind),
+          h('button', { class: 'linkish', title: 'Show this chain on the map', onclick: () => { ui.chain = it.chain; ui.supplyView = 'map'; render(); document.querySelector('.supply-box')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
+            h('span', {}, icon(it.chain, 13), ' ', it.text)))))
+      : h('p', { class: 'small muted' }, 'No disruptions or high-risk sources in your visible supply. Unmapped tiers can still hide both.'),
+    items.length > shown.length ? h('p', { class: 'small muted' }, `+${items.length - shown.length} more on the map`) : null);
 }
 
 function defaultParams(def, c) {
