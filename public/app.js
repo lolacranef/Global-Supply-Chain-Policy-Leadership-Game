@@ -1,11 +1,11 @@
-import { fill, h, hideTip, withTip } from './dom.js';
+import { fill, h, hideTip, withTip, countUp } from './dom.js';
 import { detectMode, ServerTransport, HostTransport, GuestTransport } from './net.js';
 import { World, METRIC_LABELS } from './shared/world/sim.js';
 import { COUNTRIES, REGIONS, CHAINS, RISK_HIGH } from './shared/world/data.js';
 import { leadershipRatings } from './shared/world/scoring.js';
 import { renderMap, mapLegend } from './viz/map.js';
 import { renderTiers, inkOn } from './viz/tiers.js';
-import { statTile, lineChart, oddsBars } from './viz/charts.js';
+import { statTile, lineChart, oddsBars, METRIC_COLORS } from './viz/charts.js';
 import { intelMap } from './viz/intel.js';
 import { icon } from './viz/icons.js';
 import { customsOp } from './ops/customs.js';
@@ -311,31 +311,41 @@ function renderHome() {
   const demoView = demo.view('US', true);
   const mapBox = h('div', { class: 'hero-map' });
   const caption = h('div', { class: 'hero-caption' });
+  const stages = h('div', { class: 'stage-row' });
   const drawDemo = () => {
     const chain = CHAINS[ui.homeChain % CHAINS.length];
     fill(mapBox, renderMap({ view: { ...demoView, country: null }, chain: chain.id, countries: COUNTRIES, regions: REGIONS, chainMeta: chain, riskHigh: RISK_HIGH, compact: true }));
-    fill(caption, icon(chain.id, 16), h('b', {}, ` ${chain.name}`), h('span', { class: 'muted' }, ` · ${chain.stages.join(' → ')}`));
+    fill(caption, ...CHAINS.map((ch, i) => h('button', {
+      class: `chain-pill${ch.id === chain.id ? ' on' : ''}`, 'aria-pressed': String(ch.id === chain.id),
+      onclick: () => { ui.homeChain = i; drawDemo(); restart(); },
+    }, icon(ch.id, 15), ` ${ch.name}`, ch.id === chain.id ? h('i', { class: 'pill-timer' }) : null)));
+    fill(stages, chain.stages.map((st, i) => h('span', { class: 'stage-step' }, h('b', { class: 'mono' }, `0${i + 1}`), st)));
+  };
+  const restart = () => {
+    clearInterval(homeTimer);
+    homeTimer = setInterval(() => {
+      ui.homeChain++;
+      drawDemo();
+    }, 8000);
   };
   drawDemo();
-  homeTimer = setInterval(() => {
-    ui.homeChain++;
-    drawDemo();
-  }, 6000);
+  restart();
 
-  const feature = (ic, title, text) => h('div', { class: 'feature' }, h('span', { class: 'feature-ico' }, icon(ic, 20)), h('div', {}, h('b', {}, title), h('span', {}, text)));
+  const feature = (ic, title, text, tone) => h('div', { class: 'feature', style: `--tone:${tone}` }, h('span', { class: 'feature-ico' }, icon(ic, 20)), h('div', {}, h('b', {}, title), h('span', {}, text)));
   return h('div', { class: 'stack' },
     h('section', { class: 'hero' },
       h('div', { class: 'stack' },
         h('div', { class: 'eyebrow' }, icon('globe', 14), ' Multiplayer strategy simulation'),
-        h('h1', {}, 'Govern a country through a decade of supply-chain shocks.'),
+        h('h1', {}, 'Govern a country through a decade of ', h('span', { class: 'hl' }, 'supply-chain shocks'), '.'),
         h('p', { class: 'lead' },
           'Lead the U.S., China, the EU, Canada, Mexico, India or Japan. Each round a crisis hits the battery, magnet, chip or solar supply chain. ',
           'Set trade, ethics and resilience policy, run enforcement operations, and outmaneuver rival leaders who plan by simulation.'),
+        statStrip(),
         h('div', { class: 'features' },
-          feature('dice', 'Leaders that simulate', 'Computer-run leaders test every plan across dozens of possible futures, shaped by their persona.'),
-          feature('matrix', 'Game theory, live', 'Each round shows your standoff with a rival as a payoff matrix, with its Nash equilibrium.'),
-          feature('doc', 'Field operations', 'Enforce bans with customs document checks; trace hidden owners behind suppliers.'),
-          feature('trophy', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.'))),
+          feature('dice', 'Leaders that simulate', 'Computer-run leaders test every plan across dozens of possible futures, shaped by their persona.', '#22a98c'),
+          feature('matrix', 'Game theory, live', 'Each round shows your standoff with a rival as a payoff matrix, with its Nash equilibrium.', '#3f8ff0'),
+          feature('doc', 'Field operations', 'Enforce bans with customs document checks; trace hidden owners behind suppliers.', '#c98f2a'),
+          feature('trophy', 'One leader wins', 'A Leadership rating weighs short-term crisis management, long-term position and efficiency.', '#a873e8'))),
       h('div', { class: 'panel stack join-panel' },
         h('h3', {}, 'Enter the situation room'),
         h('label', { class: 'field' }, 'Your name', nameInput),
@@ -353,9 +363,19 @@ function renderHome() {
           ? h('p', { class: 'small muted' }, 'Peer-to-peer mode: whoever creates the room hosts it from their browser tab, and other players connect to them directly.')
           : null)),
     h('section', { class: 'panel map-panel' },
-      h('div', { class: 'spread' }, h('h3', {}, 'Global supply chains, today'), caption),
-      mapBox,
+      h('div', { class: 'spread' }, h('div', {}, h('div', { class: 'eyebrow' }, h('i', { class: 'live-dot' }), 'Live model'), h('h2', { class: 'map-title' }, 'Global supply chains, today')), h('div', { class: 'chain-pills' }, caption)),
+      stages,
+      h('div', { class: 'map-frame' }, mapBox),
       mapLegend()));
+}
+
+function statStrip() {
+  const items = [[CHAINS.length, 'critical supply chains'], [COUNTRIES.length, 'competing leaders'], [8, 'rounds of crises'], [36, 'simulated playouts per AI decision']];
+  return h('div', { class: 'stat-strip' }, items.map(([n, label]) => {
+    const b = h('b', { class: 'mono' }, '0');
+    queueMicrotask(() => countUp(b, 0, n, 0, 1100));
+    return h('div', {}, b, h('span', {}, label));
+  }));
 }
 
 // ---------- lobby ----------
@@ -547,7 +567,7 @@ function kpiRow(c, before) {
   return h('div', { class: 'kpi-row' },
     ['prosperity', 'security', 'transparency', 'ethics'].map((m) => statTile({
       label: METRIC_LABELS[m], value: metrics[m], prev: before ? before[c][m] : null,
-      series: hist.map((x) => x[m]), color, hint: HINTS[m],
+      series: hist.map((x) => x[m]), color, hint: HINTS[m], metric: m,
     })));
 }
 
@@ -748,7 +768,7 @@ function policyDesk(c) {
     }
     const maxAbs = Math.max(4, ...['prosperity', 'security', 'transparency', 'ethics'].flatMap((m) => [Math.abs(p.deltas[m]), Math.abs(p.later[m])]));
     const row = (m) => h('div', { class: 'pv-row' },
-      h('span', { class: 'pv-l' }, METRIC_LABELS[m]),
+      h('span', { class: 'pv-l' }, h('i', { class: 'mdot', style: `background:${METRIC_COLORS[m]}` }), METRIC_LABELS[m]),
       h('span', { class: 'pv-bar' }, h('i', { class: 'pv-mid' }),
         h('span', { class: `pv-fill ${p.deltas[m] >= 0 ? 'pos' : 'neg'}`, style: barStyle(p.deltas[m], maxAbs) }),
         h('span', { class: 'pv-later', style: `left:${50 + (p.later[m] / maxAbs) * 50}%`, title: 'Next round' })),
@@ -797,7 +817,8 @@ function policyDesk(c) {
         h('div', { class: 'pc-top' }, h('span', { class: 'pc-ico' }, icon(def.id, 20)), h('span', { class: 'pc-group' }, def.group), def.cost ? h('span', { class: 'pc-cost mono' }, `−${def.cost}`) : null),
         h('b', { class: 'pc-name' }, def.label),
         h('span', { class: 'pc-blurb' }, def.blurb),
-        OP_OF[def.id] ? h('span', { class: 'op-badge' }, icon(OP_OF[def.id] === 'Customs check' ? 'doc' : 'network', 12), ` ${OP_OF[def.id]}`) : null);
+        OP_OF[def.id] ? h('span', { class: 'op-badge' }, icon(OP_OF[def.id] === 'Customs check' ? 'doc' : 'network', 12), ` ${OP_OF[def.id]}`) : null,
+        h('span', { class: 'pc-mark', 'aria-hidden': 'true' }, icon(def.id, 88, 'ico')));
       })));
     const pendingOp = locked?.ops?.find((x) => x.score == null);
     return [

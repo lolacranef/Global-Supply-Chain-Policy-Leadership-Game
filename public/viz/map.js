@@ -56,7 +56,22 @@ export function renderMap(o) {
   const regionIso = new Set(regions.flatMap((r) => r.iso));
 
   const svg = s('svg', { viewBox: `0 0 ${MAP.width} ${MAP.height}`, class: `map${o.compact ? ' compact' : ''}`, role: 'img', 'aria-label': `${chainMeta.name} supply map for ${viewer?.name ?? 'the world'}` });
-  svg.append(s('rect', { x: 0, y: 0, width: MAP.width, height: MAP.height, class: 'ocean', rx: 10 }));
+  const uid = Math.random().toString(36).slice(2, 7);
+  svg.append(s('defs', {},
+    s('radialGradient', { id: `sea-${uid}`, cx: '50%', cy: '42%', r: '75%' },
+      s('stop', { offset: '0%', 'stop-color': '#12263a' }), s('stop', { offset: '100%', 'stop-color': '#081019' })),
+    s('linearGradient', { id: `trail-${uid}`, x1: 0, y1: 0, x2: 1, y2: 0 },
+      s('stop', { offset: '0%', 'stop-color': '#dfe9f3', 'stop-opacity': 0 }), s('stop', { offset: '100%', 'stop-color': '#dfe9f3', 'stop-opacity': 0.9 })),
+    s('filter', { id: `glow-${uid}`, x: '-50%', y: '-50%', width: '200%', height: '200%' },
+      s('feGaussianBlur', { stdDeviation: 2.2, result: 'b' }),
+      s('feMerge', {}, s('feMergeNode', { in: 'b' }), s('feMergeNode', { in: 'SourceGraphic' })))));
+  svg.append(s('rect', { x: 0, y: 0, width: MAP.width, height: MAP.height, class: 'ocean', rx: 10, fill: `url(#sea-${uid})` }));
+  // Graticule: every 30° of longitude, 20° of latitude.
+  const grat = s('g', { class: 'graticule' });
+  const line = (pts) => pts.map((p, i) => `${i ? 'L' : 'M'}${project(p).map((v) => v.toFixed(1)).join(',')}`).join('');
+  for (let lon = -180; lon <= 180; lon += 30) grat.append(s('path', { d: line(Array.from({ length: 19 }, (_, i) => [lon, -85 + i * 9.44])) }));
+  for (let lat = -60; lat <= 80; lat += 20) grat.append(s('path', { d: line(Array.from({ length: 37 }, (_, i) => [-180 + i * 10, lat])), class: lat === 0 ? 'equator' : '' }));
+  svg.append(grat);
 
   // Countries
   const land = s('g', { class: 'land' });
@@ -95,8 +110,12 @@ export function renderMap(o) {
     const dur = status === 'disrupted' ? 9 : 5.5;
     for (let k = 0; k < n; k++) {
       shipments++;
-      cargo.append(s('circle', { r: status === 'unknown' ? 1.6 : 2.2, class: `ship ${status}` },
-        s('animateMotion', { path: d, dur: `${dur}s`, begin: `${(delay + (k * dur) / n + Math.random() * 1.5).toFixed(2)}s`, repeatCount: 'indefinite' })));
+      // A shipment: a bright head with a fading wake, oriented along the route.
+      const big = status !== 'unknown';
+      cargo.append(s('g', { class: `ship ${status}` },
+        big ? s('rect', { x: -12, y: -0.9, width: 12, height: 1.8, rx: 0.9, fill: `url(#trail-${uid})`, class: 'wake' }) : null,
+        s('circle', { r: big ? 2.3 : 1.6, class: 'ship-head' }),
+        s('animateMotion', { path: d, dur: `${dur}s`, rotate: 'auto', begin: `${(delay + (k * dur) / n + Math.random() * 1.5).toFixed(2)}s`, repeatCount: 'indefinite' })));
     }
   };
   for (let st = 0; st < 2; st++) {
@@ -117,6 +136,8 @@ export function renderMap(o) {
       addFlow(pos.get(n.id), dest, n.share * (blocked ? 1 : n.a), blocked ? 'blocked' : n.status === 'disrupted' ? 'disrupted' : 'ok', 0.8);
     }
   }
+  flows.setAttribute('filter', `url(#glow-${uid})`);
+  cargo.setAttribute('filter', `url(#glow-${uid})`);
   svg.append(flows);
   svg.append(cargo);
 
@@ -144,6 +165,8 @@ export function renderMap(o) {
     const changed = o.statusBefore && o.statusBefore[n.id] && o.statusBefore[n.id] !== n.status;
     const g = s('g', { class: `node st-${n.status}${changed ? ' changed' : ''}`, tabindex: 0, style: `animation-delay:${n.stage * 0.15}s` });
     if (changed) g.append(s('circle', { cx: p[0], cy: p[1], r: r + 9, class: 'pulse' }));
+    // Soft halo sized by global share; the biggest hubs breathe.
+    g.append(s('circle', { cx: p[0], cy: p[1], r: r * 2.1, fill, class: `halo${n.share > 0.2 && n.a !== 0 ? ' breathe' : ''}` }));
     g.append(shape(n.stage, p, r, { fill, class: 'node-shape' }));
     if (n.status === 'banned' || n.status === 'controlled') {
       const k = r * 0.7;

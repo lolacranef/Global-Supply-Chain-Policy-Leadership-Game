@@ -3,6 +3,7 @@
 // for multiple series, and color follows the country (never its rank).
 
 import { h, s, withTip, showTip, hideTip, countUp } from '../dom.js';
+import { icon } from './icons.js';
 
 const INK2 = '#93a4b8';
 const GRID = '#1f2c3b';
@@ -11,19 +12,34 @@ const GOOD = '#0aac23';
 const CRIT = '#eb6263';
 const SURFACE = '#111a24';
 
-/** One stat tile: label, big number (counts up from `prev`), delta chip, sparkline. */
-export function statTile({ label, value, prev, series, color = '#338ced', hint }) {
+// Metric identity colors (validated as a categorical set on the dark panel surface;
+// every use is also labeled, so color never carries identity alone).
+export const METRIC_COLORS = { prosperity: '#c98f2a', security: '#3f8ff0', transparency: '#22a98c', ethics: '#a873e8' };
+export const METRIC_ICONS = { prosperity: 'chart', security: 'intel', transparency: 'audit', ethics: 'person' };
+
+/** 0-100 ring gauge that sweeps in from `from`. */
+function ring(value, from, color) {
+  const R = 15.9155; // circumference 100
+  const arc = s('circle', { cx: 18, cy: 18, r: R, fill: 'none', stroke: color, 'stroke-width': 3.2, 'stroke-linecap': 'round', 'stroke-dasharray': `${from ?? 0} 100`, transform: 'rotate(-90 18 18)', class: 'ring-arc' });
+  requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute('stroke-dasharray', `${Math.max(0, Math.min(100, value))} 100`)));
+  return s('svg', { viewBox: '0 0 36 36', class: 'kpi-ring', 'aria-hidden': 'true' },
+    s('circle', { cx: 18, cy: 18, r: R, fill: 'none', class: 'ring-track', 'stroke-width': 3.2 }),
+    arc);
+}
+
+/** One stat tile: icon + label, ring gauge, big number (counts up from `prev`), delta chip, sparkline. */
+export function statTile({ label, value, prev, series, color = '#338ced', hint, metric }) {
+  const mc = METRIC_COLORS[metric] ?? color;
   const num = h('div', { class: 'kpi-value' }, value.toFixed(1));
   queueMicrotask(() => countUp(num, prev, value));
   const d = prev == null ? null : Math.round((value - prev) * 10) / 10;
   const delta = d == null || d === 0
     ? h('div', { class: 'kpi-delta flat' }, d === 0 ? '— no change' : 'baseline')
     : h('div', { class: `kpi-delta ${d > 0 ? 'up' : 'down'}` }, h('span', { 'aria-hidden': 'true' }, d > 0 ? '▲ ' : '▼ '), `${d > 0 ? '+' : ''}${d.toFixed(1)} ${d > 0 ? 'better' : 'worse'}`);
-  const tile = h('div', { class: 'kpi' },
-    h('div', { class: 'kpi-label' }, label),
-    num,
-    delta,
-    series && series.length > 1 ? sparkline(series, color, label) : h('div', { class: 'spark-empty' }),
+  const tile = h('div', { class: `kpi${d > 0 ? ' gain' : d < 0 ? ' loss' : ''}`, style: `--mc:${mc}` },
+    h('div', { class: 'kpi-label' }, metric ? icon(METRIC_ICONS[metric], 14) : null, label),
+    h('div', { class: 'kpi-main' }, h('div', {}, num, delta), ring(value, prev, mc)),
+    series && series.length > 1 ? sparkline(series, mc, label) : h('div', { class: 'spark-empty' }),
   );
   if (hint) withTip(tile.firstChild, () => hint);
   return tile;
