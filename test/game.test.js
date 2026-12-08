@@ -191,7 +191,7 @@ test('forecasts are hidden in play; the reveal explains what every card would ha
   assert.equal(why.cards[0].score, why.actual, 'the played card\'s what-if matches what really happened');
 });
 
-test('final results rank leaders on short-term, long-term and efficiency, with secret agendas', () => {
+test('final results rank leaders on judgment plus short-term, long-term and efficiency outcomes, with secret agendas', () => {
   const { room, a, b } = setup();
   room.updateSettings(a.id, { rounds: 2, timerSec: 0 });
   room.start(a.id);
@@ -204,8 +204,9 @@ test('final results rank leaders on short-term, long-term and efficiency, with s
   const f = room.snapshotFor(b.id).final;
   assert.equal(f.ratings.length, 7);
   for (const r of f.ratings) {
-    const expect = f.weights.short * r.short + f.weights.long * r.long + f.weights.efficiency * r.efficiency + r.agenda;
-    assert.ok(Math.abs(expect - r.total) < 0.2, r.country);
+    const outcomes = f.weights.short * r.short + f.weights.long * r.long + f.weights.efficiency * r.efficiency;
+    const expect = r.judgment + f.outcomeShare * outcomes + r.agenda;
+    assert.ok(Math.abs(expect - r.total) < 0.3, `${r.country}: ${expect} vs ${r.total}`);
   }
   assert.ok(f.ratings[0].total >= f.ratings[6].total);
   assert.equal(Object.keys(f.agendas).length, 7);
@@ -224,4 +225,19 @@ test('an audit plus a disclosure law share one ownership trace', () => {
   assert.ok(room.isReady('EU'), 'one trace finishes the turn');
   room.submit(b.id, TWO);
   assert.equal(room.phase, 'resolve');
+});
+
+test('judgment: the best card in your hand earns the most, whatever your region', async () => {
+  const { judgmentPoints } = await import('../shared/world/scoring.js');
+  const opts = [4, 1, -2];
+  assert.ok(judgmentPoints(4, opts) > 0 && judgmentPoints(4, opts) > judgmentPoints(1, opts));
+  assert.ok(judgmentPoints(-2, opts) < 0);
+  // Every seat gets judged each round, bots included.
+  const { room, a, b } = setup();
+  room.start(a.id);
+  room.submit(a.id, TWO);
+  room.submit(b.id, TWO);
+  const j = room.world.s.history.at(-1).judgment;
+  assert.equal(Object.keys(j).length, 7);
+  for (const v of Object.values(j)) assert.ok(v >= -6 && v <= 6);
 });

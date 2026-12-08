@@ -1,5 +1,10 @@
-// Leadership rating: how effectively each leader governed, in the short and long term.
+// Leadership rating: how well each leader chose, plus how effectively they governed.
 //
+//   Judgment    (full)  Each round, the move you made against the other moves in your hand, given
+//                       what everyone else actually did: best card about +5, worst about -5. It is
+//                       the same yardstick for every seat, so a crisis that happens to hit your region
+//                       or a weak starting position can't bury a leader who played well.
+//   Outcomes    (60%)   The composite below, which measures what actually happened to the country:
 //   Short term  (40%)  Crisis management: the average change in Prosperity and Supply
 //                      security across every round, so early pain counts even if it heals.
 //   Long term   (40%)  Strategic position at the end: progress in Transparency, Ethics,
@@ -13,6 +18,22 @@
 import { COUNTRY_IDS } from './data.js';
 
 export const WEIGHTS = { short: 0.4, long: 0.4, efficiency: 0.2 };
+/** Share of the outcomes composite in the rating; judgment counts in full. */
+export const OUTCOME_SHARE = 0.6;
+
+/**
+ * Judgment points for one round: where the move landed between the worst and best options in the hand
+ * (all scored against what everyone else actually did), centred on the middle option.
+ */
+export function judgmentPoints(actual, optionScores) {
+  if (!optionScores.length) return 0;
+  const lo = Math.min(...optionScores);
+  const hi = Math.max(...optionScores);
+  // Centred on the middle option, so an average pick scores about zero.
+  const sorted = [...optionScores].sort((a, b) => a - b);
+  const mid = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+  return Math.round(Math.max(-6, Math.min(6, (10 * (actual - mid)) / Math.max(3, hi - lo))) * 10) / 10;
+}
 export const AGENDA_BONUS = 6;
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -40,8 +61,10 @@ export function leadershipRatings(s, agendaMet = {}) {
     const spent = s.spent?.[c] ?? 0;
     const efficiency = gain / (1 + spent / 12);
     const agenda = agendaMet[c] ? AGENDA_BONUS : 0;
-    const total = WEIGHTS.short * short + WEIGHTS.long * long + WEIGHTS.efficiency * efficiency + agenda;
-    return { country: c, short: r1(short), long: r1(long), efficiency: r1(efficiency), spent, agenda, total: r1(total), gain: r1(gain) };
+    const judgment = rounds.reduce((a, x) => a + (x.judgment?.[c] ?? 0), 0);
+    const outcomes = WEIGHTS.short * short + WEIGHTS.long * long + WEIGHTS.efficiency * efficiency;
+    const total = judgment + OUTCOME_SHARE * outcomes + agenda;
+    return { country: c, judgment: r1(judgment), short: r1(short), long: r1(long), efficiency: r1(efficiency), outcomes: r1(outcomes), spent, agenda, total: r1(total), gain: r1(gain) };
   }).sort((a, b) => b.total - a.total);
 }
 

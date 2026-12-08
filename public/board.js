@@ -10,7 +10,7 @@ const SIDE_COLOR = ['#c98f2a', '#3f8ff0', '#22a98c', '#a873e8']; // prosperity, 
 const CORNERS = { 0: ['Start', 'chart'], 8: ['Chokepoint', 'ship'], 16: ['Audit', 'audit'], 24: ['Summit', 'joinClub'], 31: ['Finish', 'trophy'] };
 
 /** Victory points on the track: steady progress each round plus your Leadership rating. */
-export const vpOf = (rating, roundsPlayed) => Math.max(0, Math.min(SQUARES - 1, Math.round(roundsPlayed * 2 + rating * 2)));
+export const vpOf = (rating, roundsPlayed) => Math.max(0, Math.min(SQUARES - 1, Math.round(roundsPlayed + rating)));
 
 /** Grid cell (col, row) of square i, starting top-left and running clockwise (early game stays in view). */
 function cell(i) {

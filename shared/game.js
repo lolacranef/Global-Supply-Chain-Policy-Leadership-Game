@@ -17,7 +17,7 @@ import { COUNTRIES, COUNTRY_IDS, CHAINS, CHAIN_IDS, REGIONS, TIER_LABEL, RISK_HI
 import { METRICS } from './world/sim.js';
 import { opKind, MISSED_OP, DEFAULT_OP } from './world/ops.js';
 import { drawAgendas, getAgenda, evaluateAgendas } from './world/agendas.js';
-import { leadershipRatings, worldOutcome, WEIGHTS, AGENDA_BONUS } from './world/scoring.js';
+import { leadershipRatings, worldOutcome, judgmentPoints, WEIGHTS, OUTCOME_SHARE, AGENDA_BONUS } from './world/scoring.js';
 import { payoffMatrix, strategyProfiles, mainRival } from './world/strategy.js';
 
 export const MAX_PLAYERS = 40;
@@ -373,12 +373,17 @@ export class Room {
         if (deliberation) deliberations.push({ country: c, ...deliberation });
       }
     }
-    const why = this.explain(actions, event, humans);
+    // Every seat is judged the same way: its move against the other moves in its hand.
+    const why = this.explain(actions, event, COUNTRY_IDS);
     const report = this.world.resolveRound(actions, event);
+    const judgment = {};
     for (const [c, x] of Object.entries(why)) {
       x.mine = [...(report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })), ...(report.territory?.[c] ?? [])];
       x.actual = Math.round((report.after[c].score - report.before[c].score) * 10) / 10;
+      x.judgment = judgmentPoints(x.actual, x.cards.map((k) => k.score));
+      judgment[c] = x.judgment;
     }
+    this.world.s.history[this.world.s.history.length - 1].judgment = judgment;
     report.why = why;
     report.control = control;
     report.profileMoves = profileMoves;
@@ -392,7 +397,7 @@ export class Room {
   }
 
   /**
-   * After the reveal: what each response card would have scored for each human country,
+   * After the reveal: what each response card would have scored for each country,
    * against what everyone else actually played. Run before the real round resolves.
    */
   explain(actions, event, humans) {
@@ -507,7 +512,7 @@ export class Room {
       agendas,
       outcome: worldOutcome(this.world.s),
       strategies: strategyProfiles(this.reports.map((r) => ({ actions: r.actions ?? {} }))),
-      weights: WEIGHTS,
+      weights: WEIGHTS, outcomeShare: OUTCOME_SHARE,
       agendaBonus: AGENDA_BONUS,
     };
   }

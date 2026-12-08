@@ -695,11 +695,12 @@ function renderLobby() {
 function howJudged() {
   return h('div', { class: 'panel stack small' },
     h('h3', {}, 'How the winner is decided'),
-    h('p', {}, 'One leader wins on a ', h('b', {}, 'Leadership rating'), ':'),
+    h('p', {}, 'One leader wins on a ', h('b', {}, 'Leadership rating'), ': judgment, plus 60% of outcomes.'),
     h('ul', { class: 'dlist' },
-      h('li', {}, h('b', {}, 'Short term (40%): '), 'crisis management. Average change in Prosperity and Supply security across every round.'),
-      h('li', {}, h('b', {}, 'Long term (40%): '), 'progress in Transparency, Ethics, supply Resilience and Prosperity, measured as a share of the room each had to improve (so strong and weak starting positions compete fairly).'),
-      h('li', {}, h('b', {}, 'Efficiency (20%): '), 'improvement per unit of policy cost.'),
+      h('li', {}, h('b', {}, 'Judgment: '), 'each round, the move you made against the other cards in your hand, given what everyone actually did. The best card earns about +5 and the worst about −5. Every seat is judged the same way, so a crisis in your region can’t bury a good call.'),
+      h('li', {}, h('b', {}, 'Short term (40% of outcomes): '), 'crisis management. Average change in Prosperity and Supply security across every round.'),
+      h('li', {}, h('b', {}, 'Long term (40% of outcomes): '), 'progress in Transparency, Ethics, supply Resilience and Prosperity, measured as a share of the room each had to improve (so strong and weak starting positions compete fairly).'),
+      h('li', {}, h('b', {}, 'Efficiency (20% of outcomes): '), 'improvement per unit of policy cost.'),
       h('li', {}, h('b', {}, 'Secret agenda: '), '+6 if you meet your national objective.')),
     h('p', { class: 'muted' }, 'Everything is measured as change, so every country can win from where it starts.'));
 }
@@ -1149,7 +1150,6 @@ function renderDecide() {
         h('button', { class: 'ghost', onclick: () => ui.inspectSupply() }, icon('globe', 15), ' Supply chain'),
         h('button', { class: 'ghost', onclick: openRivals }, icon('matrix', 15), ' Rivals'),
         h('button', { class: 'ghost', onclick: () => briefing(c) }, icon('intel', 15), ' Dossier'),
-        !locked && state.event?.dilemma && !ui.showHand ? h('button', { class: 'ghost to-hand', onclick: () => document.querySelector('.hand-area')?.scrollIntoView({ behavior: 'smooth', block: 'center' }) }, icon('doc', 15), ` Your ${state.event.territory ? 4 : 3} cards ↓`) : null,
         !locked && state.event?.dilemma && ui.showHand ? h('button', { class: 'ghost', onclick: () => { ui.showHand = false; render(); } }, icon('doc', 15), ` Back to the ${state.event?.territory ? 4 : 3} cards`) : null),
       playBtn));
 }
@@ -1275,8 +1275,9 @@ function policyDesk(c) {
         // No forecast: how well a response works depends on the situation. Read the clues.
         const weigh = clueHints(acts);
         const beat = () => ({ big: o.label, small: `${o.text}${weigh.length ? ` Weigh: ${weigh.join(' · ')}.` : ''}`, graphic: orb(acts[0]?.type ?? 'target', 'info'), tone: 'info' });
+        const suit = suitOf(o.tag);
         return h('button', {
-          class: `dl-card${chosen ? ' chosen' : ''}`, 'data-tilt': '',
+          class: `dl-card pc suit-${suit.id}${chosen ? ' chosen' : ''}`, 'data-tilt': '', style: `--k:${i}`,
           onmouseenter: () => ui.narr?.say(beat()),
           onfocus: () => ui.narr?.say(beat()),
           onmouseleave: () => ui.narr?.say(ui.chosenBeat),
@@ -1289,11 +1290,13 @@ function policyDesk(c) {
             requestPreview();
           },
         },
+        pcCorner(RANKS[i] ?? String(i + 1), suit.glyph, 'tl'),
         h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, o.tag)),
         h('b', { class: 'dl-label' }, o.label),
         h('span', { class: 'dl-icons' }, acts.map((a) => h('span', { title: `${actionDef(a.type).label}: ${describe(a)}` }, icon(a.type, 22)))),
         h('span', { class: 'dl-text small' }, o.text),
-        h('span', { class: 'dl-shift' }, shiftOf(acts, state.static.actions)));
+        h('span', { class: 'dl-shift' }, shiftOf(acts, state.static.actions)),
+        pcCorner(RANKS[i] ?? String(i + 1), suit.glyph, 'br'));
       }), state.event?.territory ? territoryCardEl(state.event.territory) : null));
   };
   const SHORT3 = { prosperity: 'Pros', security: 'Sec', ethics: 'Eth', transparency: 'Trans' };
@@ -1331,14 +1334,16 @@ function policyDesk(c) {
       ...Object.entries(m.gain).map(([k, v]) => h('small', { class: 'pos' }, `+${Math.round(v)} ${SHORT3[k]}`)),
       ...Object.entries(m.take).map(([k, v]) => h('small', { class: 'neg' }, `${Math.round(v)} ${SHORT3[k]}`)));
     };
-    return h('div', { class: `dl-card terr-card${t.objectors.length ? ' contested' : ''}`, 'data-tilt': '', onmouseenter: () => ui.narr?.say(beat('deal')) },
+    return h('div', { class: `dl-card pc suit-star terr-card${t.objectors.length ? ' contested' : ''}`, 'data-tilt': '', style: `--k:${dilemma?.options.length ?? 3}`, tabindex: '0', onmouseenter: () => ui.narr?.say(beat('deal')) },
+      pcCorner('★', '', 'tl'),
       h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, t.kind === 'chokepoint' ? 'Chokepoint' : 'Mineral region'), h('span', { class: 'terr-status small' }, status)),
       h('b', { class: 'dl-label' }, t.name),
       h('span', { class: 'terr-place small' }, icon(t.kind === 'chokepoint' ? 'ship' : 'mine', 13), ` ${t.place}`),
       h('div', { class: 'terr-cap' }, h('span', { class: 'pos' }, 'each round held'), ' · ', h('span', { class: 'neg' }, 'cost up front')),
       h('div', { class: 'terr-modes' }, t.modes.map(modeBtn)),
       h('div', { class: `terr-ally small ${t.objectors.length ? 'bad' : 'good'}` }, t.objectors.length ? `⚠ Against ${t.objectors.map(name).join(' & ')}'s interests (ally)` : '✓ No ally objects'),
-      h('ul', { class: 'terr-risks' }, t.risks.map((r) => h('li', { class: `lvl-${r.level.deal}` }, h('i', {}), r.name))));
+      h('ul', { class: 'terr-risks' }, t.risks.map((r) => h('li', { class: `lvl-${r.level.deal}` }, h('i', {}), r.name))),
+      pcCorner('★', '', 'br'));
   };
   ui.repaintDilemma = paintDilemma;
   const deskContent = () => {
@@ -1684,7 +1689,9 @@ function resultBeats(c, r, prevRanks) {
   const changes = ['prosperity', 'security', 'transparency', 'ethics'].map((k) => [k, m[k] - r.before[c][k]]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
   const [bk, bv] = changes[0];
   const why = r.adjustments.find((a) => a.country === c && a.metric === bk && !a.reason.endsWith('(cost)'))?.reason;
+  const j = r.why?.judgment;
   const beats = [
+    j != null ? { big: `Judgment this round: ${fmt(j)}`, small: j >= 3 ? 'Among the best moves in your hand. It counts straight toward your rating.' : j <= -3 ? 'One of the weaker moves in your hand. The panel below shows what would have worked.' : 'A middling call compared with the rest of your hand.', graphic: bigNum(fmt(j), j >= 0 ? 'good' : 'bad', j >= 0 ? 'up' : 'down'), tone: j >= 1 ? 'good' : j <= -1 ? 'bad' : 'warn' } : null,
     { big: rank === 1 ? 'You lead the world.' : `You are #${rank} of ${rows.length}.`, small: moved > 0 ? `Up ${moved} place${moved > 1 ? 's' : ''}.` : moved < 0 ? `Down ${-moved} place${moved < -1 ? 's' : ''}.` : rank === 1 ? 'Hold on to it.' : `${countryOf(rows[0].country).name} leads.`, graphic: bigNum(`#${rank}`, rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn', moved > 0 ? 'up' : moved < 0 ? 'down' : null), tone: rank <= 2 ? 'good' : rank >= 6 ? 'bad' : 'warn' },
     Math.abs(bv) >= 0.1 ? { big: `${METRIC_LABELS[bk]} ${fmt(bv)}`, small: why ?? 'Your biggest change this round.', graphic: bigNum(fmt(bv), bv >= 0 ? 'good' : 'bad', bv >= 0 ? 'up' : 'down'), tone: bv >= 0 ? 'good' : 'bad' } : null,
     { big: `Your doctrine: ${doctrineFor(c).title}`, small: doctrineFor(c).text, graphic: radar(doctrineFor(c).axes, { size: 120, color: countryOf(c).color, labels: false }), tone: 'info' },
@@ -1703,6 +1710,17 @@ function boardBeats(c) {
     i === 0 ? { big: 'Stay on top.', small: `Your lead: ${(rows[0].total - rows[1].total).toFixed(1)} points.`, graphic: orb('trophy', 'good'), tone: 'good' } : null,
   ].filter(Boolean);
 }
+
+/** Playing-card dress for the hand: rank and suit in two corners, like a real deck. */
+const RANKS = ['A', 'K', 'Q', 'J'];
+const SUITS = {
+  heart: { id: 'heart', glyph: '♥', tags: ['Ethics first', 'Transparency', 'Targeted'] },
+  diamond: { id: 'diamond', glyph: '♦', tags: ['Resilience', 'Stockpile', 'Buffer', 'Growth'] },
+  club: { id: 'club', glyph: '♣', tags: ['Alliance', 'Diplomacy', 'De-escalate', 'Cooperate'] },
+  spade: { id: 'spade', glyph: '♠', tags: ['Escalate'] },
+};
+const suitOf = (tag) => Object.values(SUITS).find((x) => x.tags.includes(tag)) ?? SUITS.diamond;
+const pcCorner = (rank, glyph, where) => h('span', { class: `pc-corner ${where}`, 'aria-hidden': 'true' }, h('b', {}, rank), glyph ? h('i', {}, glyph) : null);
 
 /** Territories someone holds, with their holder, for the globe and its key. */
 function heldTerritories() {
@@ -1783,11 +1801,12 @@ function ratingTable(compact, prevRanks = null) {
   const rows = currentRatings();
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.total)));
   return h('table', { class: 'standings' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Leader'), compact ? null : h('th', { class: 'num' }, 'Short'), compact ? null : h('th', { class: 'num' }, 'Long'), compact ? null : h('th', { class: 'num' }, 'Effic.'), compact ? null : h('th', { class: 'num' }, 'Agenda'), h('th', { class: 'num' }, 'Rating'))),
+    h('thead', {}, h('tr', {}, h('th', {}, 'Leader'), h('th', { class: 'num', title: 'Judgment: your moves against the other cards in your hand' }, 'Judgment'), compact ? null : h('th', { class: 'num' }, 'Short'), compact ? null : h('th', { class: 'num' }, 'Long'), compact ? null : h('th', { class: 'num' }, 'Effic.'), compact ? null : h('th', { class: 'num' }, 'Agenda'), h('th', { class: 'num' }, 'Rating'))),
     h('tbody', {}, rows.map((x, k) => {
       const cc = countryOf(x.country);
       return h('tr', { class: x.country === myCountry() ? 'me' : '' },
         h('td', {}, h('span', { class: 'rank mono' }, k + 1), prevRanks ? moveBadge(k + 1, prevRanks[x.country]) : null, ' ', avatar(cc, cc.leader?.name, 'xs'), ` ${cc.short}`, cc.control === 'human' ? '' : h('span', { class: 'small muted' }, ' · virtual')),
+        h('td', { class: 'num' }, fmt(x.judgment ?? 0)),
         compact ? null : h('td', { class: 'num' }, fmt(x.short)),
         compact ? null : h('td', { class: 'num' }, fmt(x.long)),
         compact ? null : h('td', { class: 'num' }, fmt(x.efficiency)),
@@ -1838,7 +1857,7 @@ function renderFinal() {
               h('h1', {}, wc.leader?.name ?? wc.name),
               h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
               h('div', { class: 'comps' },
-                comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
+                comp('Judgment', win.judgment ?? 0, 0), comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
                 comp('Efficiency', win.efficiency, f.weights.efficiency), comp('Agenda', win.agenda, 0),
                 h('div', { class: 'comp total' }, h('span', { class: 'muted small' }, 'Leadership rating'), h('b', { class: 'mono' }, fmt(win.total)))))),
           h('div', { class: 'outcome' },
@@ -1854,7 +1873,7 @@ function renderFinal() {
     { id: 'ratings', label: 'Ratings',
       render: () => h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership ratings'), ratingTable(false),
-          h('p', { class: 'small muted' }, 'Short term: average change in Prosperity and Supply security across rounds. Long term: progress in Transparency, Ethics, Resilience and Prosperity as a share of the room each had to improve. Efficiency: overall improvement per unit of policy cost.')),
+          h('p', { class: 'small muted' }, 'Judgment: each round, your move against the other cards in your hand (best ≈ +5, worst ≈ −5). Outcomes count at 60%. Short term: average change in Prosperity and Supply security across rounds. Long term: progress in Transparency, Ethics, Resilience and Prosperity as a share of the room each had to improve. Efficiency: overall improvement per unit of policy cost.')),
         h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable())) },
     { id: 'race', label: 'Score race',
       render: () => h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Overall score change since the start, by round', zeroLine: true })) },
