@@ -588,6 +588,22 @@ input, select {
 .own-card { text-align: left; display: grid; gap: 0.35rem; align-content: start; justify-content: stretch; font-weight: 400; padding: 0.75rem; background: #111a2c; border-color: var(--line-2); text-transform: none; letter-spacing: 0; font-size: 0.88rem; color: var(--ink); }
 .own-card:hover:not(:disabled) { border-color: var(--blue); background: #111a2c; color: var(--ink); }
 .own-card.tried { border-color: var(--crit); opacity: 0.5; }
+.own-card.picked, .own-card.picked:hover:not(:disabled) { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; }
+/* Container targeting, lab test and network puzzles */
+.ct-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(14.5rem, 1fr)); gap: 0.6rem; }
+.ct-box .chip, .own-card .chip { justify-self: start; }
+.ct-flags { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.2rem; font-size: 0.78rem; color: var(--warn); }
+.lab-ref { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
+.lab-ref th, .lab-ref td { padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--line); text-align: left; }
+.lab-ref .num { text-align: right; }
+.lab-ref tr.flagged td { color: var(--crit); }
+.lab-sample { cursor: default; }
+.lab-pick { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.lab-pick .chip { cursor: pointer; font-size: 0.72rem; }
+.lab-pick .chip.on { border-color: var(--amber); color: var(--amber); }
+.nw-row { display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.4rem; font-size: 0.78rem; }
+.nw-row i { font-style: normal; color: var(--ink-3); }
+.nw-target { cursor: default; border-color: var(--crit); }
 .oc-name { font-weight: 700; font-size: 0.92rem; }
 .oc-stakes { display: flex; gap: 1rem; }
 .oc-stakes span { display: grid; }

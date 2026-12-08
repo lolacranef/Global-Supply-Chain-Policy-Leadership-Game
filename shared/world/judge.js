@@ -13,13 +13,37 @@ import { judgmentPoints } from './scoring.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 
-/** What each move in c's hand would have scored this round, against everyone else's real moves. */
+/**
+ * How many rounds a move is judged over: this one plus up to three quiet rounds after it (fewer
+ * near the end of the game). Without that, anything that pays later (new plants, alliances that
+ * mature) would always rank last, and leaders who favour long-term moves would be marked down.
+ */
+export const HORIZON = 3;
+
+/**
+ * A move's value: the average change in c's overall score over this round and the quiet rounds
+ * after it, with everyone else's real moves this round and no further moves from anyone.
+ */
+function moveValue(world, actions, event, c, own, horizon) {
+  const sim = world.clone();
+  const base = world.metrics(c).score;
+  const r = sim.resolveRound({ ...actions, [c]: own }, event);
+  let total = r.after[c].score - base;
+  for (let k = 0; k < horizon; k++) {
+    sim.startRound(null);
+    const q = sim.resolveRound({}, null);
+    total += q.after[c].score - base;
+  }
+  return { r, value: total / (horizon + 1) };
+}
+
+/** What each move in c's hand would have been worth, against everyone else's real moves. */
 export function handScores(world, actions, event, c) {
   const t = getTerritory(event.territory);
   const played = actions[c] ?? [];
   const rival = mainRival(world, c);
   const opFor = (type) => played.find((a) => a.type === type)?.op ?? DEFAULT_OP;
-  const base = world.metrics(c).score;
+  const horizon = Math.max(0, Math.min(HORIZON, world.s.roundsLeft ?? HORIZON));
   const options = event.dilemma.options.map((o) => ({ label: o.label, tag: o.tag, raw: o.actions }));
   const card = t ? territoryCard(t, c, world.s.territories) : null;
   for (const m of card?.modes ?? []) {
@@ -35,16 +59,18 @@ export function handScores(world, actions, event, c) {
         /* not open to this country */
       }
     }
-    const sim = world.clone();
-    const r = sim.resolveRound({ ...actions, [c]: own }, event);
+    const { r, value } = moveValue(world, actions, event, c, own, horizon);
     const reasons = (r.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good }));
     // Territory cards explain the grab and its first round; other cards skip upkeep that happens either way.
     if (o.territory) reasons.push(...(r.territory?.[c] ?? []).filter((x) => x.why.includes(t.name)));
     if (!reasons.length) reasons.push({ why: 'Nothing about the situation helped or hurt this response.', good: true });
-    return { label: o.label, tag: o.tag, territory: Boolean(o.territory), score: r1(r.after[c].score - base), reasons, actions: own };
+    return { label: o.label, tag: o.tag, territory: Boolean(o.territory), score: r1(value), reasons };
   });
   const ti = played[0]?.type === 'territory' ? options.findIndex((o) => o.territory && o.raw[0].mode === played[0].mode && played[0].territory === t?.id) : -1;
-  return { played: ti >= 0 ? ti : cardIndex(event, played), cards };
+  const k = ti >= 0 ? ti : cardIndex(event, played);
+  // A home-made plan isn't a card in the hand: value it the same way.
+  const mine = k >= 0 ? cards[k].score : r1(moveValue(world, actions, event, c, played, horizon).value);
+  return { played: k, cards, horizon, mineValue: mine };
 }
 
 /**
@@ -60,8 +86,12 @@ export function judgeRound(world, actions, event, seats = COUNTRY_IDS) {
   const best = {};
   for (const [c, x] of Object.entries(why)) {
     x.mine = [...(report.fit?.[c] ?? []).filter((f) => f.type !== 'card').map((f) => ({ why: f.why, good: f.good })), ...(report.territory?.[c] ?? [])];
-    x.actual = r1(report.after[c].score - report.before[c].score);
-    const scores = x.cards.map((k) => k.score);
+    x.actual = x.mineValue;
+    // Your move is ranked against the response cards (plus the territory move, if you made one).
+    // Territory moves you didn't make aren't in the ranking: how good a grab is varies a lot from
+    // country to country, and counting untaken grabs would hand some seats free points.
+    x.cards.forEach((k, i) => { k.ranked = !k.territory || i === x.played; });
+    const scores = x.cards.filter((k) => k.ranked).map((k) => k.score);
     x.judgment = judgmentPoints(x.actual, scores);
     x.best = x.actual >= Math.max(...scores) - 0.05;
     judgment[c] = x.judgment;
@@ -73,40 +103,3 @@ export function judgeRound(world, actions, event, seats = COUNTRY_IDS) {
   return { why, report };
 }
 
-/**
- * How sharply a virtual leader favours better-ranked moves: one skill level for every seat, about
- * an attentive human's (it lands the best move in a four-card hand roughly 37% of the time and the
- * worst 15%). Because each seat's pick depends only on the ranks in its own hand, no seat is
- * structurally stronger than another, whoever its leader is and whatever happens in its region.
- */
-export const BOT_SKILL = 0.15;
-
-/**
- * Final picks for the computer-run seats. Each bot's provisional move (its leader's style) stands in
- * for what the others expect; each bot then ranks its own hand against the others' moves and draws
- * from the same skill curve. The draw is repeated with the same random number per seat until the
- * picks settle, so every bot is judged against the moves it actually reacted to.
- * @returns {Record<string, {choice: number, label: string, actions: object[]}>}
- */
-export function fairBotPicks(world, actions, event, bots, rng = Math.random) {
-  const picks = {};
-  if (!event?.dilemma) return picks;
-  const u = Object.fromEntries(bots.map((c) => [c, rng()]));
-  const current = { ...actions };
-  for (let pass = 0; pass < 4; pass++) {
-    let changed = false;
-    for (const c of bots) {
-      const { cards } = handScores(world, current, event, c);
-      const scores = cards.map((k) => k.score);
-      const w = scores.map((x) => Math.exp(BOT_SKILL * judgmentPoints(x, scores)));
-      let r = u[c] * w.reduce((a, b) => a + b, 0);
-      let i = 0;
-      while (i < w.length - 1 && (r -= w[i]) > 0) i++;
-      if (picks[c]?.choice !== i) changed = true;
-      picks[c] = { choice: i, label: cards[i].label, actions: cards[i].actions };
-      current[c] = cards[i].actions;
-    }
-    if (!changed) break;
-  }
-  return picks;
-}

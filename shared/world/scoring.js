@@ -1,12 +1,13 @@
 // Leadership rating: how well each leader chose. Nothing else scores.
 //
 //   Each round every seat's move is replayed against the other moves in its hand (the three
-//   response cards and the open territory moves), given what everyone else actually did
+//   response cards, plus the territory move if it made one), given what everyone else actually did
 //   (shared/world/judge.js), and ranked: the best move in the hand earns +3, the worst -3, the
 //   rest evenly between. Only the rank counts, never the size of the swing, so every seat plays
 //   for the same points: a crisis in your region, a weak starting hand or a volatile economy can't
 //   cost (or win) you the game. Real-world events decide which card is best; they never score.
-//   Seats level on points and best calls share the place.
+//   Seats level on points share the place (best calls only order the list), so no tie-break
+//   favours one seat.
 
 import { COUNTRY_IDS } from './data.js';
 
@@ -20,7 +21,8 @@ export function judgmentPoints(actual, optionScores) {
   if (n < 2) return 0;
   const better = optionScores.filter((x) => x > actual + 0.05).length;
   const worse = optionScores.filter((x) => x < actual - 0.05).length;
-  return Math.round(((3 * (worse - better)) / (n - 1)) * 10) / 10;
+  // A home-made plan isn't one of the options, so it can beat (or trail) all of them: cap at ±3.
+  return Math.round(Math.max(-3, Math.min(3, (3 * (worse - better)) / (n - 1))) * 10) / 10;
 }
 const r1 = (v) => Math.round(v * 10) / 10;
 
@@ -48,7 +50,7 @@ export function leadershipRatings(s, agendaMet = {}) {
     return { country: c, judgment: r1(judgment), bestCalls, rounds: rounds.length, total: r1(judgment), short: r1(short), gain: r1(gain), spent: s.spent?.[c] ?? 0, agendaMet: Boolean(agendaMet[c]) };
   })
     .sort((a, b) => b.total - a.total || b.bestCalls - a.bestCalls)
-    .map((x, i, all) => ({ ...x, place: 1 + all.findIndex((y) => y.total === x.total && y.bestCalls === x.bestCalls) }));
+    .map((x, i, all) => ({ ...x, place: 1 + all.findIndex((y) => y.total === x.total) }));
 }
 
 /** The state of the world at the end of the game, as one of six outcomes. */

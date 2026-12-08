@@ -5,7 +5,9 @@
 //   npm run sim:world -- --games 400 --sims 0          # fast heuristic leaders
 //   npm run sim:world -- --games 100 --rounds 10 --seed 7
 
-import { judgeRound, fairBotPicks } from '../shared/world/judge.js';
+import { judgeRound } from '../shared/world/judge.js';
+import { normalizeAction } from '../shared/world/actions.js';
+import { mainRival } from '../shared/world/strategy.js';
 import { World, METRICS } from '../shared/world/sim.js';
 import { EVENTS } from '../shared/world/events.js';
 import { chooseAI, candidatePool, AI_CONFIG } from '../shared/world/ai.js';
@@ -19,6 +21,9 @@ const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
 );
 const GAMES = Number(args.games) || 60;
+// --players even: every seat plays the same way (a random card from its hand), standing in for
+// evenly matched human players. Win rates should come out equal: the scoring favours no country.
+const EVEN = args.players === 'even';
 const ROUNDS = Math.min(EVENTS.length, Number(args.rounds) || 8);
 if (args.sims != null) AI_CONFIG.sims = Number(args.sims);
 const rng = args.seed ? mulberry32(Number(args.seed)) : Math.random;
@@ -31,26 +36,35 @@ const outcomes = {};
 const agendaRate = {};
 const t0 = Date.now();
 
+function evenPick(w, c, event) {
+  const opt = event.dilemma.options[Math.floor(rng() * event.dilemma.options.length)];
+  const out = [];
+  for (const raw of opt.actions) {
+    try {
+      out.push(normalizeAction(c, raw.target === '$rival' ? { ...raw, target: mainRival(w, c) } : raw));
+    } catch {
+      /* not open to this country */
+    }
+  }
+  return out;
+}
+
 for (let g = 0; g < GAMES; g++) {
   const w = new World();
+  w.s.fit = true; // as in the real game (shared/game.js)
   const agendas = drawAgendas(rng);
   const start = w.allMetrics();
   for (let r = 0; r < ROUNDS; r++) {
     const event = EVENTS[r];
+    w.s.roundsLeft = ROUNDS - r - 1;
     w.startRound(event);
     const pool = candidatePool(w, event);
     const actions = {};
     for (const c of COUNTRY_IDS) {
-      const { actions: list, profileMove } = chooseAI(w, c, event, rng, { pool });
+      const { actions: list, profileMove } = EVEN ? { actions: evenPick(w, c, event), profileMove: null } : chooseAI(w, c, event, rng, { pool });
       actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
       for (const a of list) actionCount[a.type] = (actionCount[a.type] || 0) + 1;
       if (profileMove) usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] = (usMoves[`${profileMove.scenario}: ${profileMove.pattern}`] || 0) + 1;
-    }
-    const picks = fairBotPicks(w, actions, event, COUNTRY_IDS, rng);
-    for (const [c, p] of Object.entries(picks)) {
-      for (const a of actions[c]) actionCount[a.type] -= 1;
-      actions[c] = p.actions.map((a) => (opKind(a.type) ? { ...a, op: AI_OP } : a));
-      for (const a of actions[c]) actionCount[a.type] = (actionCount[a.type] || 0) + 1;
     }
     judgeRound(w, actions, event);
   }
@@ -79,7 +93,7 @@ for (let g = 0; g < GAMES; g++) {
 }
 
 const f = (x) => (x / GAMES).toFixed(1);
-console.log(`# ${GAMES} all-computer games, ${ROUNDS} rounds, ${AI_CONFIG.sims} simulated futures per plan (${((Date.now() - t0) / 1000).toFixed(0)}s)\n`);
+console.log(`# ${GAMES} ${EVEN ? 'evenly matched (every seat plays the same way)' : 'all-computer'} games, ${ROUNDS} rounds, ${AI_CONFIG.sims} simulated futures per plan (${((Date.now() - t0) / 1000).toFixed(0)}s)\n`);
 console.log('| Country | Score change (not scored) | Best calls | Agenda met | Judgment rating | Wins |');
 console.log('| --- | ---: | ---: | ---: | ---: | ---: |');
 for (const c of COUNTRY_IDS) {

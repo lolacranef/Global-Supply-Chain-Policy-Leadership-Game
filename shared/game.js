@@ -18,7 +18,7 @@ import { METRICS } from './world/sim.js';
 import { opKind, MISSED_OP, DEFAULT_OP } from './world/ops.js';
 import { drawAgendas, getAgenda, evaluateAgendas } from './world/agendas.js';
 import { leadershipRatings, worldOutcome } from './world/scoring.js';
-import { judgeRound, fairBotPicks } from './world/judge.js';
+import { judgeRound } from './world/judge.js';
 import { payoffMatrix, strategyProfiles, mainRival } from './world/strategy.js';
 
 export const MAX_PLAYERS = 40;
@@ -367,20 +367,12 @@ export class Room {
         actions[c] = []; // a team that didn't lock in in time does nothing
         control[c] = 'idle';
       } else {
-        const { actions: list, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
+        const { actions: list, profileMove, deliberation } = chooseAI(this.world, c, event, this.rng, { pool });
         actions[c] = list.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(this.rng) } : a));
         control[c] = 'ai';
+        if (profileMove) profileMoves.push(profileMove);
         if (deliberation) deliberations.push({ country: c, ...deliberation });
       }
-    }
-    // Leaders' styles set the provisional moves; each virtual leader then plays its hand with the
-    // same skill as every other seat, so nobody's chance of winning depends on the seat they drew.
-    const bots = COUNTRY_IDS.filter((c) => control[c] === 'ai');
-    const picks = fairBotPicks(this.world, actions, event, bots, this.rng);
-    for (const [c, p] of Object.entries(picks)) {
-      actions[c] = p.actions.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(this.rng) } : a));
-      const d = deliberations.find((x) => x.country === c);
-      if (d) d.choice = d.options.findIndex((o) => o.label === p.label);
     }
     // Every seat is judged the same way: its move against the other moves in its hand.
     const { why, report } = judgeRound(this.world, actions, event);

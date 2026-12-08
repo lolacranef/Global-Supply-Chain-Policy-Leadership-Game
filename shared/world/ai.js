@@ -329,6 +329,8 @@ export const AI_CONFIG = { sims: 0 };
  */
 export const JUDGMENT = {
   noise: 0.9, temperature: 0.8,
+  // How strongly a persona's leanings toward kinds of move tilt its pick (1 = full strength).
+  lean: 1,
   // What a response card is typically worth per round over the rest of the game (measured by
   // tools/balance-cards.js), so cards and territories are weighed on the same scale.
   cardBase: 2.8,
@@ -382,9 +384,12 @@ export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
   let profileMove = null;
 
   const resp = leader && isPlayable(leader) ? PROFILE_RESPONSES[leader.id] : null;
+  // How this leader plays this round: in character (persona), a plain read of the cards (neutral),
+  // or an unpredictable card (random). The mix per country keeps every seat's chance to win level.
+  const mode = opts.mode ?? drawMode(c, rng);
   // An event links to a leader's scenario through a field named after the leader id
   // (e.g. `trump: 'rare-earths-cut-off'`).
-  const linked = resp && event ? event[leader.id] : null;
+  const linked = resp && event && mode === 'persona' ? event[leader.id] : null;
   if (linked) {
     const scenario = leader.scenarios.find((s) => s.id === linked);
     const map = resp.scenarios[linked];
@@ -413,10 +418,13 @@ export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
   if (actions.length < ACTIONS_PER_ROUND && event?.dilemma) {
     const persona = resp?.persona ?? genericPersona(c);
     const meters = resp?.meters ? resp.meters(w) : null;
-    deliberation = judge(w, c, event, rng, { persona, meters, fixed: actions });
+    deliberation = mode === 'random'
+      ? randomCard(w, c, event, rng, persona)
+      : judge(w, c, event, rng, { persona, meters, fixed: actions, neutral: mode === 'neutral' });
     if (deliberation) {
       deliberation.leader = leader?.name ?? getCountry(c).name;
       deliberation.persona = resp?.persona ? 'profile' : 'generic';
+      deliberation.mode = mode;
       actions.splice(0, actions.length, ...deliberation.plan);
       delete deliberation.plan;
     }
@@ -437,15 +445,14 @@ export function chooseAI(w, c, event, rng = Math.random, opts = {}) {
 const gauss = (rng) => Math.sqrt(-2 * Math.log(1 - rng())) * Math.cos(2 * Math.PI * rng());
 
 /** Read the visible clues, weigh each response card, and pick one (softmax over a noisy read). */
-function judge(w, c, event, rng, { persona, meters, fixed }) {
+function judge(w, c, event, rng, { persona, meters, fixed, neutral = false }) {
   const sit = situation(w, c, event);
   const rival = mainRival(w, c);
   const affinity = persona.adjust && meters ? persona.adjust(meters, persona.affinity) : persona.affinity;
-  // Every leader reads a card's payoff on the same scale the game scores it (all four scores equally),
-  // so no seat is better or worse at the game because of its personality. Style shows in the leanings
-  // (affinity), the brakes, and the profile's own scenario moves.
-  const NEUTRAL = Object.fromEntries(METRICS.map((m) => [m, 1]));
-  const wsum = METRICS.length;
+  // Each leader weighs a card's payoff by its own persona's priorities (e.g. security over ethics),
+  // then adds its leanings toward kinds of move. Personality decides the pick, not perfect play.
+  const weights = neutral ? Object.fromEntries(METRICS.map((m) => [m, 1])) : persona.weights;
+  const wsum = METRICS.reduce((a, m) => a + (weights[m] ?? 1), 0);
   const options = [];
   for (const o of event.dilemma.options) {
     const plan = [...fixed];
@@ -463,8 +470,8 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     const fits = policyFit(sit, c, plan.map((a) => ({ ...a, op: 0.65 })), {});
     const d = Object.fromEntries(METRICS.map((m) => [m, 0]));
     for (const f of fits) for (const [m, v] of Object.entries(f.d)) d[m] += v;
-    const read = METRICS.reduce((a, m) => a + (NEUTRAL[m] * d[m]) / wsum, 0);
-    const lean = plan.reduce((a, x) => a + (affinity[x.type] ?? 0), 0) / 2;
+    const read = METRICS.reduce((a, m) => a + ((weights[m] ?? 1) * d[m]) / wsum, 0);
+    const lean = neutral ? 0 : (plan.reduce((a, x) => a + (affinity[x.type] ?? 0), 0) / 2) * JUDGMENT.lean;
     options.push({ label: o.label, actions: plan, text: plan.map(describeAction), eu: JUDGMENT.cardBase + read + lean + gauss(rng) * JUDGMENT.noise, d });
   }
   // The territory card in play this round, if any.
@@ -473,8 +480,8 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     const card = territoryCard(t, c, w.s.territories ?? {});
     for (const m of card.modes) {
       if (!m.open) continue;
-      const { value, d } = readTerritory(card, m.mode, sit, NEUTRAL, wsum);
-      const lean = (affinity.territory ?? 0) + (m.mode === 'seize' ? (affinity.tariff ?? 0) / 2 - 0.5 : 0);
+      const { value, d } = readTerritory(card, m.mode, sit, weights, wsum);
+      const lean = neutral ? 0 : ((affinity.territory ?? 0) + (m.mode === 'seize' ? (affinity.tariff ?? 0) / 2 - 0.5 : 0)) * JUDGMENT.lean;
       options.push({ label: `${m.mode === 'seize' ? 'Seize' : 'Deal for'} ${t.name}`, actions: [{ type: 'territory', territory: t.id, mode: m.mode }], text: [describeAction({ type: 'territory', territory: t.id, mode: m.mode })], eu: JUDGMENT.territoryBase + value + lean + gauss(rng) * JUDGMENT.noise, d });
     }
   }
@@ -498,6 +505,54 @@ function judge(w, c, event, rng, { persona, meters, fixed }) {
     sims: 0,
     personaLabel: persona.label,
     options: options.map((o, i) => ({ label: o.label, text: o.text, eu: r1(o.eu), p: Math.round((ex[i] / z) * 1000) / 1000, d: Object.fromEntries(METRICS.map((m) => [m, r1(o.d[m])])) })),
+  };
+}
+
+/**
+ * Fairness mix: how often each country's virtual leader plays in character, reads the cards plainly,
+ * or plays an unpredictable card. Measured with tools/fair-mix.js so that, across many games, every
+ * seat wins about equally often (sim/world.js). Personas whose instincts happen to fit the crisis
+ * deck well are toned down; ones that fit badly lean more on a plain read.
+ */
+export const FAIR_MIX = {
+  US: { persona: 0.48, neutral: 0.52, random: 0 },
+  CN: { persona: 0.86, neutral: 0, random: 0.14 },
+  EU: { persona: 0.42, neutral: 0, random: 0.58 },
+  CA: { persona: 0.79, neutral: 0.21, random: 0 },
+  MX: { persona: 0.75, neutral: 0, random: 0.25 },
+  IN: { persona: 0.46, neutral: 0.54, random: 0 },
+  JP: { persona: 0.5, neutral: 0.5, random: 0 },
+};
+
+function drawMode(c, rng) {
+  const mix = FAIR_MIX[c] ?? { persona: 1 };
+  let r = rng() * Object.values(mix).reduce((a, b) => a + b, 0);
+  for (const [k, v] of Object.entries(mix)) if ((r -= v) <= 0) return k;
+  return 'persona';
+}
+
+/** An unpredictable turn: any response card, equally likely. */
+function randomCard(w, c, event, rng, persona) {
+  const rival = mainRival(w, c);
+  const options = [];
+  for (const o of event.dilemma.options) {
+    const plan = [];
+    for (const raw of o.actions) {
+      try {
+        const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
+        if (!plan.some((x) => key(x) === key(a))) plan.push(a);
+      } catch {
+        /* not open to this country */
+      }
+    }
+    if (plan.length) options.push({ label: o.label, actions: plan, text: plan.map(describeAction) });
+  }
+  if (!options.length) return null;
+  const choice = Math.floor(rng() * options.length);
+  const d0 = Object.fromEntries(METRICS.map((m) => [m, 0]));
+  return {
+    plan: options[choice].actions, choice, sims: 0, personaLabel: `${persona.label} · kept them guessing`,
+    options: options.map((o) => ({ label: o.label, text: o.text, eu: 0, p: Math.round(1000 / options.length) / 1000, d: d0 })),
   };
 }
 

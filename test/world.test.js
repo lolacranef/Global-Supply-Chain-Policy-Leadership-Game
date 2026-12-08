@@ -117,7 +117,7 @@ test('the Trump profile drives the computer-run U.S. on linked events', () => {
   const w = new World();
   const e = getEvent('rare-earth-licensing');
   w.startRound(e);
-  const { profileMove } = chooseAI(w, 'US', e, mulberry32(2));
+  const { profileMove } = chooseAI(w, 'US', e, mulberry32(2), { mode: 'persona' });
   assert.equal(profileMove.leader, 'Donald J. Trump');
   assert.equal(profileMove.scenario, 'Rare earths cut off');
   assert.ok(Math.abs(profileMove.odds.reduce((a, b) => a + b, 0) - 1) < 1e-9);
@@ -328,22 +328,41 @@ test('every leader is a full profile wired into the game', () => {
   }
 });
 
-test('equal chances: rank-only judgment and the same bot skill for every seat', async () => {
+test('equal chances: every seat is judged only on its rank within its own hand', async () => {
   const { judgmentPoints } = await import('../shared/world/scoring.js');
-  const { fairBotPicks, handScores } = await import('../shared/world/judge.js');
+  const { handScores } = await import('../shared/world/judge.js');
   // Only the rank in the hand counts, not how big the swings are.
   assert.equal(judgmentPoints(9, [9, 1, -2, -8]), 3);
   assert.equal(judgmentPoints(0.1, [0.4, 0.3, 0.2, 0.1]), -3);
   assert.equal(judgmentPoints(5, [5, 5, 1]), judgmentPoints(5, [5, 5, -40]), 'size of the gap never matters');
-  // Every bot's draw is a fixed curve over its own hand's ranks.
+  // In every seat's real hand, the points across its response cards average exactly zero, so no country's
+  // situation (a crisis in its region, a weak start) tilts its chance to win.
   const w = new World();
+  for (const e of EVENTS.slice(0, 4)) {
+    w.startRound(e);
+    const actions = Object.fromEntries(COUNTRY_IDS.map((c) => [c, chooseAI(w, c, e, mulberry32(3)).actions]));
+    for (const c of COUNTRY_IDS) {
+      const scores = handScores(w, actions, e, c).cards.filter((k) => !k.territory).map((k) => k.score);
+      const mean = scores.reduce((a, x) => a + judgmentPoints(x, scores), 0) / scores.length;
+      assert.ok(Math.abs(mean) < 0.05, `${c} in ${e.id}: average ${mean}`);
+    }
+    w.resolveRound(actions, e);
+  }
+});
+
+test('virtual leaders mix persona turns with plain reads or random cards, per the fairness mix', async () => {
+  const { FAIR_MIX } = await import('../shared/world/ai.js');
+  for (const c of COUNTRY_IDS) {
+    const m = FAIR_MIX[c];
+    assert.ok(Math.abs(m.persona + m.neutral + m.random - 1) < 0.02, `${c} mix sums to 1`);
+    assert.ok(m.persona >= 0.4, `${c} stays in character at least 40% of the time`);
+  }
+  const w = new World();
+  w.s.fit = true;
   const e = EVENTS[0];
   w.startRound(e);
-  const actions = Object.fromEntries(COUNTRY_IDS.map((c) => [c, chooseAI(w, c, e, mulberry32(3)).actions]));
-  const picks = fairBotPicks(w, actions, e, COUNTRY_IDS, mulberry32(4));
-  for (const c of COUNTRY_IDS) {
-    const final = { ...actions, ...Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p.actions])) };
-    const { cards } = handScores(w, final, e, c);
-    assert.ok(picks[c].choice >= 0 && picks[c].choice < cards.length, `${c} plays a card from its hand`);
-  }
+  const seen = new Set();
+  const rng = mulberry32(9);
+  for (let i = 0; i < 60; i++) seen.add(chooseAI(w, 'US', e, rng).deliberation?.mode);
+  assert.ok(seen.has('persona') && seen.has('neutral'), 'the U.S. sometimes plays in character, sometimes plainly');
 });

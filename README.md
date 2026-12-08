@@ -27,7 +27,7 @@ Every step stays clickable if you want to jump around.
 
 **Territories.** Each crisis also deals a territory card: a maritime chokepoint (Bab-el-Mandeb, Malacca, the Taiwan Strait, Panama, Hormuz) or a mineral region (Congo's copper-cobalt belt, Greenland, Kachin, the Lithium Triangle, Sulawesi nickel). Take it **by deal** (cheaper, smaller bonus) or **by force** (bigger bonus, an ethics hit, sharper political risk, and the only way to take one someone else holds). Only one country holds each territory. The card shows its bonus each round you hold it, its real-world weather and political risks (such as Houthi attacks on Red Sea shipping, the 2023 Panama Canal drought or Indonesia's nickel export ban), and whether it goes against a real-world ally's interests. An objecting ally pushes back every round you hold it, and the card does not say how much that costs, so a grab can lose more than it gains. A territory move is your whole turn.
 
-**Fair virtual leaders, equal chances.** Computer-run countries choose from the same cards (territory included) and score their operations unevenly, like people. Each leader's style shapes its first instinct, but every virtual leader then plays its hand at the same skill level (about an attentive human's), so no seat has an edge. In 300 all-computer games every seat wins 11–18% of the time, against an even 14.3% (`npm run sim:world`).
+**Equal chances for players, personas for bots.** Every seat is judged only on its rank within its own hand, so a player who picks a random response card averages exactly 0 points a round in every country, and evenly matched players have the same chance to win whichever countries they lead (`npm run sim:world -- --players even`). Computer-run countries choose from the same cards (territory included), score their operations unevenly like people, and pick by their head of state's persona: its priorities, its leanings toward kinds of move and its profile scenarios. Because some personas happen to suit the crisis deck better than others, each leader mixes in-character turns (at least 40% of rounds) with plain reads of the cards or an occasional unpredictable card, in proportions calibrated so every seat wins about equally often (`node tools/fair-mix.js`). In 400 all-computer games every seat won 13–16% of the time, against an even 14.3%.
 
 **You are the leader.** Your codename leads your country's cabinet, and the game keeps you at the center:
 
@@ -67,7 +67,11 @@ Each round:
    - **Resilience:** reshoring or friend-shoring investment, stockpiles.
    - **Alliances:** the critical-minerals club, diplomacy.
    Each card shows a **projected impact** before you commit: the host simulates the world with and without your draft, this round and next.
-4. **You run the enforcement.** A forced-labor ban triggers a **customs document check**: compare three shipments' declarations with the verified records and flag the falsified fields. Due-diligence laws and audits trigger a **beneficial-ownership trace**: follow control through holding companies, nominees and dual-class shares to the real owner. How well you do sets how much banned goods leak through, or how deep the chain gets mapped.
+4. **You run the enforcement.** Each operation draws one of several puzzles, and you see them all before any repeats:
+   - A forced-labor ban is enforced at the border by a **customs document check** (flag falsified fields across two to four declarations; some are clean), **container risk targeting** (open the few containers whose risk indicators point to banned cargo), or a **lab origin test** (match samples to their true origin by isotope and trace-element fingerprints).
+   - Due-diligence laws and audits map the chain by a **beneficial-ownership trace** (3 to 5 layers, each a different concealment technique: nominees, dual-class shares, golden shares, contractual control, trusts, family blocs, split stakes), a **mass-balance trace** (follow a lot upstream by material, timing and plant yield), or a **front-company network** (spot a flagged producer's fronts by shared directors, phones and addresses).
+
+   How well you do sets how much banned goods leak through, or how deep the chain gets mapped.
 5. **The round resolves.** A debrief screen plays, then your **standing**: your rank out of seven, how far it moved, and the gap to the leader. Five **round medals** go to whoever did best on overall score, Ethics, Supply security and Transparency, and to whoever was hardest hit. Every country's moves play out in a feed. The results also show how each virtual leader deliberated, the fallout, your operation results and the running Leadership rating with rank movement arrows.
 
 ### Game theory
@@ -95,7 +99,7 @@ The overall score is the average of the four.
 
 ### Winning: the Leadership rating
 
-Only moves score. Each round, your move is replayed against every other move in your hand (the three response cards and any open territory move), given what everyone else actually did, and ranked: the best move earns **+3**, the worst **−3**, the rest evenly between. The Leadership rating is the sum of your rounds. Seats level on rating and best calls share the place.
+Only moves score. Each round, your move is replayed against every other move in your hand (the three response cards, plus the territory move if you made one; untaken territory moves aren't ranked, since how good a grab is varies a lot by country), given what everyone else actually did, and ranked: the best move earns **+3**, the worst **−3**, the rest evenly between. The Leadership rating is the sum of your rounds. Seats level on rating share the place; there's no tie-break.
 
 Real-world implications decide *which* card is best: the crisis, your supply chains, who holds which territory. They never score on their own, so a crisis in your region, a weak starting position or a volatile economy can't cost you (or win you) the game. Country scores, the score race and the world outcome are shown as context only.
 
@@ -174,7 +178,8 @@ shared/engine.js       Profile odds (used for leader-driven computer moves)
 shared/leaders/        One file per leader profile, plus TEMPLATE.md
 public/                Browser client (vanilla JS, no build step)
 public/viz/            Map, tier diagram, charts, intel maps and icons (SVG)
-public/ops/            Customs document check and beneficial-ownership trace
+public/ops/            Enforcement puzzles: customs documents, container targeting, lab origin test,
+                       ownership trace, mass-balance trace, front-company network (index.js rotates them)
 public/dossier.js      Leader briefings
 public/net.js          Transports: WebSocket, P2P host, P2P guest
 tools/build-map.js     Builds the projected world map

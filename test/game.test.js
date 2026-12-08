@@ -210,7 +210,7 @@ test('final results rank leaders on their moves alone; agendas and outcomes are 
   assert.equal(f.ratings[0].place, 1);
   for (let i = 1; i < 7; i++) {
     const [p, x] = [f.ratings[i - 1], f.ratings[i]];
-    assert.equal(x.place === p.place, x.total === p.total && x.bestCalls === p.bestCalls, 'level seats share a place');
+    assert.equal(x.place === p.place, x.total === p.total, 'level seats share a place');
   }
   assert.ok(f.ratings[0].total >= f.ratings[6].total);
   assert.equal(Object.keys(f.agendas).length, 7);

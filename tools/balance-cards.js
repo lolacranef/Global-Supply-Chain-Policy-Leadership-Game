@@ -6,18 +6,18 @@
 //   npm run balance -- --games 12
 //
 // For every crisis, it plays bot games and, for each country, scores all three response cards
-// against what everyone else really played (this round plus the next, so slow policies count).
+// against what everyone else really played, exactly as the game judges them (shared/world/judge.js:
+// this round plus up to three quiet rounds after, so slow policies count).
 // --write sets each card's hidden weight to cancel its average edge over the others.
 
 import { writeFileSync } from 'node:fs';
 import { World } from '../shared/world/sim.js';
 import { EVENTS } from '../shared/world/events.js';
 import { chooseAI, candidatePool, aiOpScore } from '../shared/world/ai.js';
-import { normalizeAction } from '../shared/world/actions.js';
 import { COUNTRY_IDS } from '../shared/world/data.js';
 import { opKind } from '../shared/world/ops.js';
 import { cardIndex } from '../shared/world/fit.js';
-import { mainRival } from '../shared/world/strategy.js';
+import { handScores } from '../shared/world/judge.js';
 import { CARD_WEIGHTS } from '../shared/world/card-weights.js';
 import { mulberry32 } from '../shared/engine.js';
 
@@ -42,23 +42,8 @@ function measure(seed) {
       const acts = {};
       for (const c of COUNTRY_IDS) acts[c] = chooseAI(w, c, e, rng, { pool }).actions.map((a) => (opKind(a.type) ? { ...a, op: aiOpScore(rng) } : a));
       for (const c of COUNTRY_IDS) {
-        const rival = mainRival(w, c);
-        const base = w.metrics(c).score;
-        const vals = e.dilemma.options.map((o) => {
-          const own = [];
-          for (const raw of o.actions) {
-            try {
-              const a = normalizeAction(c, raw.target === '$rival' ? { ...raw, target: rival } : raw);
-              own.push(opKind(a.type) ? { ...a, op: 0.65 } : a);
-            } catch { /* not open to c */ }
-          }
-          const sim = w.clone();
-          sim.resolveRound({ ...acts, [c]: own }, e);
-          const now = sim.metrics(c).score;
-          sim.startRound(null);
-          sim.resolveRound({}, null);
-          return (now - base + sim.metrics(c).score - base) / 2;
-        });
+        // The game's own judging: each card's value over this round and the quiet rounds after.
+        const vals = handScores(w, acts, e, c).cards.filter((x) => !x.territory).map((x) => x.score);
         vals.forEach((v, i) => ((value[e.id] ??= e.dilemma.options.map(() => []))[i].push(v)));
         const k = cardIndex(e, acts[c]);
         if (k >= 0) {
@@ -87,7 +72,7 @@ if (WRITE) {
     out[e.id] = ms.map((m) => Math.round((avg - m) * 10) / 10);
   }
   // Refine: nudge cards that still win too often (or too rarely) toward an even split.
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     Object.assign(CARD_WEIGHTS, out);
     const { value: v2 } = measure(10 + pass);
     for (const e of EVENTS) {

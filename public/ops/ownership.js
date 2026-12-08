@@ -6,30 +6,31 @@
 // A clean trace maps the chain to the mine. All entities are fictional.
 
 import { fill, h } from '../dom.js';
+import { pick, shuffle, int } from './common.js';
 import { icon } from '../viz/icons.js';
 
-const TIME = 55;
-const LAYERS = 4;
+const TIME = 60;
 
-const NAMES = ['Silverline', 'Harbor Crest', 'Orient Bridge', 'Blue Mesa', 'Golden Delta', 'Northstar', 'Crescent Rock', 'Jade Gate', 'Westbrook', 'Summit Ridge', 'Pearl Strait', 'Iron Lantern', 'Cedar Point', 'Red Lotus', 'Grand Meridian', 'Falcon Reach'];
-const SUFFIX = ['Holdings Ltd', 'Capital Ltd', 'Investments Inc.', 'Ventures Ltd', 'Resources Group', 'Industrial Ltd', 'International Ltd'];
-const JURIS = ['Hong Kong', 'British Virgin Islands', 'Cayman Islands', 'Singapore', 'Delaware, U.S.', 'Luxembourg', 'Dubai (DIFC)', 'Cyprus', 'Netherlands', 'Mauritius'];
+const NAMES = ['Silverline', 'Harbor Crest', 'Orient Bridge', 'Blue Mesa', 'Golden Delta', 'Northstar', 'Crescent Rock', 'Jade Gate', 'Westbrook', 'Summit Ridge', 'Pearl Strait', 'Iron Lantern', 'Cedar Point', 'Red Lotus', 'Grand Meridian', 'Falcon Reach', 'Amber Coast', 'Kestrel Bay', 'Twin Peaks', 'Lotus Harbour', 'Saffron Hill', 'Obsidian', 'Verdant Isle', 'Eastgate', 'Morning Tide', 'Copper Kite', 'Highfield', 'Bright Anchor', 'Quiet Water', 'Stonebridge'];
+const SUFFIX = ['Holdings Ltd', 'Capital Ltd', 'Investments Inc.', 'Ventures Ltd', 'Resources Group', 'Industrial Ltd', 'International Ltd', 'Trading FZE', 'Partners LP', 'Enterprises Pte Ltd', 'Asset Management Ltd', 'Commodities SA'];
+const JURIS = ['Hong Kong', 'British Virgin Islands', 'Cayman Islands', 'Singapore', 'Delaware, U.S.', 'Luxembourg', 'Dubai (DIFC)', 'Cyprus', 'Netherlands', 'Mauritius', 'Seychelles', 'Labuan, Malaysia', 'Panama', 'Marshall Islands', 'Jersey', 'Liechtenstein'];
 const SUPPLIERS = {
-  battery: 'Lualaba Cobalt Refining SARL · DR Congo',
-  solar: 'Northwest Crystal Silicon Co. · China',
-  magnet: 'Border Valley Separation Co. · Myanmar',
-  chip: 'Straits Assembly Services Sdn Bhd · Malaysia',
+  battery: ['Lualaba Cobalt Refining SARL · DR Congo', 'Kolwezi Hydroxide Works SARL · DR Congo', 'Katanga Basin Metals SA · DR Congo'],
+  solar: ['Northwest Crystal Silicon Co. · China', 'Western Region Poly Materials · China', 'Tarim Silicon Industrial Co. · China'],
+  magnet: ['Border Valley Separation Co. · Myanmar', 'Upland Rare Earth Processing · Laos', 'Northern Hills Oxide Co. · Myanmar'],
+  chip: ['Straits Assembly Services Sdn Bhd · Malaysia', 'Kulim Test & Pack Sdn Bhd · Malaysia', 'Batu Packaging Subcontract · Malaysia'],
 };
 const UBOS = [
-  { name: 'Private individual (name withheld) · Hong Kong resident', kind: 'person' },
-  { name: 'Provincial state-owned assets commission', kind: 'state' },
-  { name: 'Private individual (name withheld) · Dubai resident', kind: 'person' },
-  { name: 'Military-affiliated industrial conglomerate', kind: 'state' },
-  { name: 'Family office of a mining magnate (name withheld)', kind: 'person' },
+  { name: 'Private individual (name withheld) · Hong Kong resident' },
+  { name: 'Provincial state-owned assets commission' },
+  { name: 'Private individual (name withheld) · Dubai resident' },
+  { name: 'Military-affiliated industrial conglomerate' },
+  { name: 'Family office of a mining magnate (name withheld)' },
+  { name: 'Politically exposed person: a deputy minister’s spouse' },
+  { name: 'Sanctioned oligarch (name withheld)' },
+  { name: 'Regional governor’s business partner (name withheld)' },
 ];
-
-const pick = (a) => a[Math.floor(Math.random() * a.length)];
-const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
+const PASSIVE = ['Global index fund (passive holder)', 'Sovereign pension fund (passive)', 'Employee share scheme', 'Public free float', 'University endowment (passive)'];
 
 function entity(used) {
   let name;
@@ -37,33 +38,107 @@ function entity(used) {
   used.add(name);
   return { name, juris: pick(JURIS) };
 }
+const ubo = (not = []) => ({ name: pick(UBOS.filter((u) => !not.includes(u.name))).name, juris: '' });
+const passive = () => ({ name: pick(PASSIVE), juris: '' });
+
+/**
+ * One layer of the trace: who really controls the entity above it. Each kind is a real
+ * concealment technique, so the same rule never repeats layer after layer.
+ */
+const KINDS = {
+  // Most votes wins, plainly.
+  simple(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const a = int(51, 70);
+    const b = Math.floor((100 - a) * 0.6);
+    return { correct, opts: [
+      { ...correct, shares: a, votes: a, note: pick(['Direct shareholder.', 'Direct shareholder since incorporation.', 'Registered shareholder.']), right: true },
+      { ...(final ? ubo([correct.name]) : entity(used)), shares: b, votes: b, note: pick(['Direct shareholder. Same registered address as the company’s auditor.', 'Direct shareholder. Its director also sits on the supplier’s board.', 'Direct shareholder. Recently bought in.']), right: false },
+      { ...passive(), shares: 100 - a - b, votes: 100 - a - b, note: 'Direct shareholder.', right: false },
+    ] };
+  },
+  // Nominee holds the shares for a hidden principal.
+  nominee(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const nom = final ? { name: 'Professional nominee director service', juris: pick(JURIS) } : entity(used);
+    const s1 = int(55, 70);
+    return { correct, opts: [
+      { ...nom, shares: s1, votes: s1, note: pick([`Registered agent address shared with 2,000+ companies. Filing shows it holds its stake on trust for ${correct.name}.`, `Declares itself a bare nominee. A side letter names ${correct.name} as beneficiary.`]), right: false },
+      { ...correct, shares: 0, votes: 0, note: pick(['No shares in its own name. Named as principal behind a nominee arrangement in a disclosure filing.', 'Holds nothing directly. A leaked side letter makes it the nominee’s beneficiary.']), right: true },
+      { ...(final ? ubo([correct.name]) : entity(used)), shares: 100 - s1, votes: 100 - s1, note: 'Direct shareholder.', right: false },
+    ] };
+  },
+  // Dual-class shares: few shares, most votes.
+  dualclass(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const sh = int(18, 32);
+    return { correct, opts: [
+      { ...passive(), shares: 100 - sh - 10, votes: int(10, 18), note: 'Holds Class B shares: one-tenth vote each.', right: false },
+      { ...correct, shares: sh, votes: int(70, 82), note: 'Holds Class A shares: ten votes each.', right: true },
+      { ...(final ? ubo([correct.name]) : entity(used)), shares: 10, votes: int(5, 9), note: 'Direct shareholder.', right: false },
+    ] };
+  },
+  // A golden share: a tiny stake with the right to appoint the board.
+  golden(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const big = int(60, 75);
+    return { correct, opts: [
+      { ...(final ? passive() : entity(used)), shares: big, votes: big, note: 'Ordinary shares. The articles strip them of any say over board appointments.', right: false },
+      { ...correct, shares: 1, votes: 1, note: 'Holds the single “golden share”: the right to appoint and remove every director and veto any sale.', right: true },
+      { ...(final ? ubo([correct.name]) : entity(used)), shares: 99 - big, votes: 99 - big, note: 'Direct shareholder.', right: false },
+    ] };
+  },
+  // Contractual control (a variable-interest structure): zero shares, total control.
+  contract(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const holder = final ? { name: 'Local citizen holding shares on paper (name withheld)', juris: '' } : entity(used);
+    return { correct, opts: [
+      { ...holder, shares: 100, votes: 100, note: 'Owns every share, but has pledged them and signed over all voting rights under an exclusive services agreement.', right: false },
+      { ...correct, shares: 0, votes: 0, note: 'Owns no shares. Holds the exclusive services, equity-pledge and proxy-voting agreements, and books all the profits.', right: true },
+      { ...(final ? ubo([correct.name]) : entity(used)), shares: 0, votes: 0, note: 'Lender to the company. No voting rights.', right: false },
+    ] };
+  },
+  // Family members each under the 25% disclosure line, acting in concert.
+  family(used, final) {
+    const surname = pick(['Tan', 'Okafor', 'Haddad', 'Varga', 'Lim', 'Mendes', 'Petrov', 'Nair']);
+    const correct = { name: `The ${surname} family (acting in concert)`, juris: '' };
+    const a = int(19, 24), b = int(15, 22), c = int(12, 18);
+    const rest = 100 - a - b - c;
+    return { correct, opts: [
+      { ...correct, shares: a + b + c, votes: a + b + c, note: `Three relatives hold ${a}%, ${b}% and ${c}%, each under the 25% disclosure line, and vote together under a family agreement.`, right: true },
+      { ...(final ? passive() : entity(used)), shares: rest, votes: rest, note: 'Largest single registered holder.', right: false },
+      { ...(final ? ubo() : entity(used)), shares: 0, votes: 0, note: 'Named as “chairman” in a trade brochure. No shares or votes on file.', right: false },
+    ] };
+  },
+  // Two small holders that are both owned by the same parent.
+  split(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const a = entity(used), b = entity(used);
+    const sa = int(26, 32), sb = int(22, 28);
+    const big = 100 - sa - sb;
+    return { correct, opts: [
+      { ...(final ? passive() : entity(used)), shares: big, votes: big, note: 'Largest single registered holder.', right: false },
+      { ...correct, shares: 0, votes: sa + sb, note: `Owns 100% of both ${a.name} (${sa}%) and ${b.name} (${sb}%): together, a majority.`, right: true },
+      { ...a, shares: sa, votes: sa, note: 'Direct shareholder. Wholly owned subsidiary.', right: false },
+    ] };
+  },
+  // A trust: the trustee holds; the protector, who can fire the trustee, controls.
+  trust(used, final) {
+    const correct = final ? ubo() : entity(used);
+    const trustee = { name: `${pick(['Meridian', 'Harbor', 'Alpine', 'Coral'])} Trustees Ltd`, juris: pick(['Jersey', 'Liechtenstein', 'Cayman Islands']) };
+    const s1 = int(60, 80);
+    return { correct, opts: [
+      { ...trustee, shares: s1, votes: s1, note: 'Licensed trustee of a discretionary trust. Acts on the protector’s instructions.', right: false },
+      { ...correct, shares: 0, votes: 0, note: 'Protector of the trust: can replace the trustee at will and must approve every vote.', right: true },
+      { ...passive(), shares: 100 - s1, votes: 100 - s1, note: 'Direct shareholder.', right: false },
+    ] };
+  },
+};
 
 /** Build one layer: the true controller plus decoys, with clues. */
 function makeLayer(kind, used, final) {
-  const correct = final ? { ...pick(UBOS), juris: '' } : entity(used);
-  const opts = [];
-  if (kind === 'nominee') {
-    const nom = final ? { name: 'Professional nominee director service', juris: pick(JURIS) } : entity(used);
-    opts.push({ ...nom, shares: 62, votes: 62, note: `Registered agent address shared with 2,000+ companies. Filing shows it holds its stake on trust for ${correct.name}.`, right: false });
-    opts.push({ ...correct, shares: 0, votes: 0, note: 'No shares in its own name. Named as principal behind a nominee arrangement in a disclosure filing.', right: true });
-    const minor = final ? { name: pick(UBOS.filter((u) => u.name !== correct.name)).name, juris: '' } : entity(used);
-    opts.push({ ...minor, shares: 25, votes: 25, note: 'Direct shareholder.', right: false });
-  } else if (kind === 'dualclass') {
-    const passive = final ? { name: 'Global index fund (passive holder)', juris: '' } : entity(used);
-    opts.push({ ...passive, shares: 58, votes: 12, note: 'Holds Class B shares: one-tenth vote each.', right: false });
-    opts.push({ ...correct, shares: 30, votes: 74, note: 'Holds Class A shares: ten votes each.', right: true });
-    const other = final ? { name: pick(UBOS.filter((u) => u.name !== correct.name)).name, juris: '' } : entity(used);
-    opts.push({ ...other, shares: 12, votes: 14, note: 'Direct shareholder.', right: false });
-  } else {
-    const a = 51 + Math.floor(Math.random() * 20);
-    opts.push({ ...correct, shares: a, votes: a, note: 'Direct shareholder.', right: true });
-    const b = Math.floor((100 - a) * 0.6);
-    const d1 = final ? { name: pick(UBOS.filter((u) => u.name !== correct.name)).name, juris: '' } : entity(used);
-    const d2 = final ? { name: 'Employee share scheme', juris: '' } : entity(used);
-    opts.push({ ...d1, shares: b, votes: b, note: 'Direct shareholder. Same registered address as the company’s auditor.', right: false });
-    opts.push({ ...d2, shares: 100 - a - b, votes: 100 - a - b, note: 'Direct shareholder.', right: false });
-  }
-  return { options: shuffle(opts), correct };
+  const { correct, opts } = KINDS[kind](used, final);
+  return { options: shuffle(opts), correct, kind };
 }
 
 /**
@@ -71,9 +146,14 @@ function makeLayer(kind, used, final) {
  */
 export function ownershipOp({ chain, chainName, onDone }) {
   const used = new Set();
-  const kinds = shuffle(['nominee', 'dualclass', 'simple', pick(['nominee', 'dualclass'])]);
+  // 3 to 5 layers, each a different concealment technique, never the same mix twice running.
+  const LAYERS = int(3, 5);
+  const kinds = shuffle(Object.keys(KINDS)).slice(0, LAYERS);
+  // A family bloc is a set of people, so it can only be the last link.
+  const fam = kinds.indexOf('family');
+  if (fam >= 0 && fam !== LAYERS - 1) [kinds[fam], kinds[LAYERS - 1]] = [kinds[LAYERS - 1], kinds[fam]];
   const layers = kinds.map((k, i) => makeLayer(k, used, i === LAYERS - 1));
-  const trail = [{ name: SUPPLIERS[chain] ?? SUPPLIERS.battery, juris: '' }];
+  const trail = [{ name: pick(SUPPLIERS[chain] ?? SUPPLIERS.battery), juris: '' }];
   const results = [];
   let layer = 0;
   let misses = 0;
@@ -106,7 +186,7 @@ export function ownershipOp({ chain, chainName, onDone }) {
   function draw(flash) {
     const L = layers[layer];
     const subject = trail[trail.length - 1].name;
-    fill(body,      h('p', { class: 'op-brief' }, 'Follow ', h('b', {}, 'control'), ', not just shares: pick the holder with most votes. Nominees and trustees hold shares for someone else; follow them to their principal.'),
+    fill(body,      h('p', { class: 'op-brief' }, 'Follow ', h('b', {}, 'control'), ', not just shares. Read the notes: nominees and trustees act for someone else, golden shares and contracts can beat a majority, and related holders add up.'),
       h('div', { class: 'own-grid' },
         h('div', {}, h('div', { class: 'doc-col-head' }, h('b', {}, 'Ownership trail')), trailEl()),
         h('div', {},

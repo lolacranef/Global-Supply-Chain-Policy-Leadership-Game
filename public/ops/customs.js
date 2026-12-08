@@ -57,25 +57,31 @@ const GOODS = {
   },
 };
 
-const VESSELS = ['MV Coral Meridian', 'MV Northern Lark', 'MV Ardent Bay', 'MV Silver Kestrel', 'MV Hollow Point', 'MV Mira Coast', 'MV Grey Petrel', 'MV Steady Tide'];
+const VESSELS = ['MV Coral Meridian', 'MV Northern Lark', 'MV Ardent Bay', 'MV Silver Kestrel', 'MV Hollow Point', 'MV Mira Coast', 'MV Grey Petrel', 'MV Steady Tide', 'MV Jade Horizon', 'MV Cape Ardent', 'MV Bright Fortune', 'MV Ocean Laurel', 'MV Pale Heron', 'MV Iron Duchess'];
 const FLAGS = ['Liberia', 'Panama', 'Marshall Islands', 'Malta', 'Singapore', 'Bahamas'];
-const CONSIGNEES = ['Atlas Components Import LLC', 'Harbor Gate Trading GmbH', 'Pacific Rim Sourcing Inc.', 'Meridian Industrial Supply'];
+const CONSIGNEES = ['Atlas Components Import LLC', 'Harbor Gate Trading GmbH', 'Pacific Rim Sourcing Inc.', 'Meridian Industrial Supply', 'Northgate Materials BV', 'Lakeshore Energy Storage Inc.', 'Keystone Solar Distribution', 'Rhine Valley Magnetics GmbH'];
+const SHELL_CONSIGNEES = ['Quick Clear Logistics Ltd (incorporated 3 weeks ago)', 'Global Trade Solutions FZE (no website, no staff)', 'Sunrise General Trading (registered at a mailbox)'];
+const VAGUE = ['Chemical products, n.e.s.', 'Industrial raw materials', 'Mixed metal goods', 'Spare parts and samples'];
+const PREFIX = ['MSKU', 'CMAU', 'OOLU', 'HLXU', 'TGHU', 'SEGU'];
+const container = () => `${pick(PREFIX)} ${String(100000 + Math.floor(Math.random() * 899999))}-${Math.floor(Math.random() * 10)}`;
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const shuffle = (a) => a.map((x) => [Math.random(), x]).sort((p, q) => p[0] - q[0]).map((x) => x[1]);
 const fmtDate = (d) => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** One shipment: the verified record, the declaration, and which fields were falsified. */
-function makeDoc(g) {
+function makeDoc(g, clean = false) {
   const vessel = pick(VESSELS);
   const imo = `IMO ${9000000 + Math.floor(Math.random() * 900000)}`;
   const k = Math.floor(Math.random() * g.goods.length);
   const loaded = new Date(2026, Math.floor(Math.random() * 10), 1 + Math.floor(Math.random() * 27));
   const weight = 1000 + Math.floor(Math.random() * 8000);
+  const unit = 4000 + Math.floor(Math.random() * 30) * 500;
   const truth = {
     vessel, imo, flag: pick(FLAGS),
     port: pick(g.ports), date: fmtDate(loaded), via: pick(g.via),
     goods: g.goods[k], hs: g.hs[k], weight: `${weight.toLocaleString('en-US')} t`,
+    value: `US$ ${unit.toLocaleString('en-US')} / t`, container: container(),
     origin: g.origin, producer: pick(g.producers), consignee: pick(CONSIGNEES),
   };
   const declared = { ...truth };
@@ -87,8 +93,15 @@ function makeDoc(g) {
     weight: () => [`${(weight - 180 - Math.floor(Math.random() * 700)).toLocaleString('en-US')} t`, 'Weight discrepancy: the declared weight is lower than the weighed cargo, which can hide an undeclared second lot.'],
     date: () => [fmtDate(new Date(loaded.getTime() - 12 * 864e5)), 'Date mismatch: the declared loading date predates the ban’s entry into force; AIS shows the vessel loading later.'],
     imo: () => [`IMO ${9000000 + Math.floor(Math.random() * 900000)}`, 'Identity mismatch: the IMO number belongs to another vessel, a sign of AIS spoofing or a ship-to-ship transfer.'],
+    vessel: () => [pick(VESSELS.filter((v) => v !== vessel)), 'Renamed ship: the IMO number is the same but the name differs, a common way to shed a ship’s record.'],
+    flag: () => [pick(FLAGS.filter((f) => f !== truth.flag)), 'Flag hopping: the vessel re-flagged mid-voyage, which often follows a sanctions or labor inspection.'],
+    value: () => [`US$ ${Math.round(unit * 0.35).toLocaleString('en-US')} / t`, 'Undervaluation: the declared price is about a third of the invoice price, cutting duties and hiding a related-party sale.'],
+    container: () => [container(), 'Container swap: the container number on the bill of lading isn’t the one scanned at loading.'],
+    consignee: () => [pick(SHELL_CONSIGNEES), 'Shell consignee: the goods are addressed to a newly formed front with no operations, not the real buyer.'],
+    goods: () => [pick(VAGUE), 'Vague description: generic wording that hides what the cargo is, so it dodges the ban’s product list.'],
   };
-  const n = 2 + Math.floor(Math.random() * 2);
+  // Most shipments carry two to four falsified fields; now and then one is genuinely clean.
+  const n = clean ? 0 : 2 + Math.floor(Math.random() * 3);
   const bad = {};
   for (const f of shuffle(Object.keys(FRAUD)).slice(0, n)) {
     const [v, why] = FRAUD[f]();
@@ -101,8 +114,8 @@ function makeDoc(g) {
 
 const FIELDS = [
   ['vessel', 'Vessel'], ['imo', 'IMO number'], ['flag', 'Flag'], ['port', 'Port of loading'], ['date', 'Date loaded'],
-  ['goods', 'Description of goods'], ['hs', 'HS code'], ['weight', 'Net weight'], ['origin', 'Country of origin'],
-  ['producer', 'Producer'], ['consignee', 'Consignee'],
+  ['goods', 'Description of goods'], ['hs', 'HS code'], ['weight', 'Net weight'], ['value', 'Declared value'], ['container', 'Container'],
+  ['origin', 'Country of origin'], ['producer', 'Producer'], ['consignee', 'Consignee'],
 ];
 
 /**
@@ -111,7 +124,10 @@ const FIELDS = [
  */
 export function customsOp({ chain, chainName, onDone }) {
   const g = GOODS[chain] ?? GOODS.battery;
-  const docs = [makeDoc(g), makeDoc(g), makeDoc(g)];
+  // Two to four shipments, and sometimes one of them is clean: flag nothing on it.
+  const count = 2 + Math.floor(Math.random() * 3);
+  const cleanAt = Math.random() < 0.4 ? Math.floor(Math.random() * count) : -1;
+  const docs = Array.from({ length: count }, (_, i) => makeDoc(g, i === cleanAt));
   const flags = docs.map(() => new Set());
   let idx = 0;
   let left = TIME;
@@ -156,7 +172,7 @@ export function customsOp({ chain, chainName, onDone }) {
         },
       }, h('span', { class: 'df-label' }, label), h('span', { class: 'df-value' }, v), on ? h('span', { class: 'df-flag' }, icon('warn', 14), ' Flagged') : null);
     };
-    fill(body,      h('p', { class: 'op-brief' }, `Shipment ${idx + 1} of 3. Compare the declaration with the verified record and flag every declared field that doesn’t match. Wrong flags count against you.`),
+    fill(body,      h('p', { class: 'op-brief' }, `Shipment ${idx + 1} of ${docs.length}. Compare the declaration with the verified record and flag every declared field that doesn’t match. Some shipments are clean. Wrong flags count against you.`),
       h('div', { class: 'doc-grid' },
         h('div', { class: 'doc-col' }, h('div', { class: 'doc-col-head' }, h('b', {}, 'Verified record'), h('span', {}, 'Port log · AIS · mill certificate')),
           FIELDS.map(([k, l]) => row(k, l, 'truth'))),
@@ -164,7 +180,7 @@ export function customsOp({ chain, chainName, onDone }) {
           FIELDS.map(([k, l]) => row(k, l, 'declared')))),
       h('div', { class: 'op-actions' },
         h('span', { class: 'muted small' }, `${flags[idx].size} flagged on this document`),
-        h('button', { class: 'primary', onclick: () => (idx < 2 ? (idx++, drawDoc()) : finish()) }, idx < 2 ? 'Next shipment' : 'File the report')));
+        h('button', { class: 'primary', onclick: () => (idx < docs.length - 1 ? (idx++, drawDoc()) : finish()) }, idx < docs.length - 1 ? 'Next shipment' : 'File the report')));
   }
 
   function finish() {
@@ -176,7 +192,7 @@ export function customsOp({ chain, chainName, onDone }) {
     docs.forEach((d, i) => {
       for (const f of flags[i]) (d.bad[f] ? hits++ : falses++);
     });
-    const score = Math.max(0, Math.min(1, (hits - 0.5 * falses) / totalBad));
+    const score = Math.max(0, Math.min(1, (hits - 0.5 * falses) / Math.max(1, totalBad)));
     const leak = Math.round(50 * (1 - score));
     fill(body,      h('div', { class: 'op-result' },
         h('div', { class: 'op-score' }, h('span', { class: 'mono' }, `${Math.round(score * 100)}%`), h('span', {}, 'enforcement quality')),
@@ -184,6 +200,7 @@ export function customsOp({ chain, chainName, onDone }) {
           leak ? `About ${leak}% of banned goods will still slip through.` : 'The ban will be airtight.')),
       h('div', { class: 'debrief' }, docs.map((d, i) => h('div', { class: 'debrief-doc' },
         h('b', {}, `Shipment ${i + 1} · ${d.truth.vessel}`),
+        Object.keys(d.bad).length ? null : h('div', { class: 'small muted' }, 'A clean shipment: every field was genuine.'),
         h('ul', {}, Object.entries(d.bad).map(([f, why]) => h('li', { class: flags[i].has(f) ? 'caught' : 'missed' },
           h('span', { class: 'db-mark' }, flags[i].has(f) ? icon('check', 14) : icon('warn', 14)),
           h('span', {}, h('b', {}, `${FIELDS.find((x) => x[0] === f)[1]}: `), why))),
