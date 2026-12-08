@@ -12,6 +12,15 @@ One person clicks **Create a room** and shares the 4-letter code or the invite l
 
 ## How it plays
 
+The game walks you through each round one screen at a time. A mission bar along the top shows the crisis, your four scores, your rank and the timer. A bar at the bottom always holds the next step (and the **Lock it in** button), so there is little scrolling. Each round goes:
+
+- **Briefing → Supply chain → Make the call → Rivals**, then
+- **Your result → What happened → Rivals' thinking → Leaderboard**.
+
+Every step stays clickable if you want to jump around.
+
+**Reloading the page** brings you back to your game with a choice: resume where you left off or, for the host, restart from round 1 with the same players and countries. The host can also restart at any time from the top bar, and the room's creator stays host after a reload.
+
 Each round:
 
 1. **A crisis breaks.** An intelligence briefing opens on a 3D globe that turns and zooms to the crisis site, and a news ticker starts. There are 15 crises. In the default order the eight rounds are all disruptions and sourcing scandals:
@@ -31,8 +40,7 @@ Each round:
 
    During the round, a **Disruption watch** on your scorecard lists what is broken or risky in your own supply. That covers disrupted or blocked suppliers, high-risk sources you still import from, leaking bans and unmapped tiers. Click a line to see that chain on the map.
 2. **You study your supply chains.** The 3D globe, flat map and supplier-tier views show where each stage of the chain sits (mine → processing → components) and how goods flow to you. Each flow is marked flowing, disrupted or blocked. The supplier-tier diagram shows each supplier's share, which suppliers carry a high labor-rights risk, and how much of your chain you **can't see yet**.
-3. **You make the call.** Each crisis comes with a **dilemma**: three ready-made responses (for example "Cut it off", "Clean it up" or "Secure supply"), each with a live projection of how it moves your four scores. The best projected response is marked. Pick one, or build your own plan. A three-step guide at the top (Read the briefing → Make the call → Lock it in) shows where you are.
-
+3. **You make the call.** Each crisis comes with a **dilemma**: three ready-made responses (for example "Cut it off", "Clean it up" or "Secure supply"), each with a live projection of how it moves your four scores. The best projected response is marked. Pick one, or build your own plan. 
    Either way you **enact two policies** in secret, choosing from:
    - **Trade:** tariffs, export controls.
    - **Ethics:** forced-labor import bans, supply-chain due-diligence laws, supplier audits.
@@ -170,7 +178,7 @@ The side that runs the hub is authoritative: the Node server, or the host's brow
 
 ## Design and credits
 
-The front end uses a dark cyber-intelligence style: a slowly drifting, grainy gradient background (cyan, violet, magenta and deep blue), glass panels, and Archivo in its extended heavy cut for display type (Google Fonts). Moving parts include:
+The front end uses a dark cyber-intelligence style: a slowly drifting, grainy gradient background (cyan, violet, magenta and deep blue), glass panels, Unbounded for titles and big numbers, Space Grotesk for text and JetBrains Mono for data readouts (all from Google Fonts). The favicon is a gradient globe with a supply route (`public/favicon.svg`, plus PNG versions). Moving parts include:
 
 - a rotating 3D dot globe (canvas, no libraries) with supply routes, cargo pulses and pillars sized by global share;
 - briefing transitions when you enter a room, reach the results and reach the final assessment;

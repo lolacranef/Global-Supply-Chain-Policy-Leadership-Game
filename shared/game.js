@@ -74,6 +74,7 @@ export class Room {
     this.now = hooks.now ?? Date.now;
     this.players = new Map(); // id -> { id, token, name, connected, country }
     this.hostId = null;
+    this.creatorId = null; // whoever made the room gets host back when they reconnect
     this.settings = { rounds: 8, timerSec: 120, order: 'fixed' };
     this.phase = 'lobby';
     this.timer = null;
@@ -116,6 +117,7 @@ export class Room {
     }
     const player = { id: randomUUID(), token: randomUUID(), name, connected: true, country: null };
     this.players.set(player.id, player);
+    if (!this.creatorId) this.creatorId = player.id;
     if (!this.hostId || !this.players.get(this.hostId)?.connected) this.hostId = player.id;
     this.touch();
     return player;
@@ -125,7 +127,7 @@ export class Room {
     const player = [...this.players.values()].find((p) => p.token === token);
     if (!player) return null;
     player.connected = true;
-    if (!this.players.get(this.hostId)?.connected) this.hostId = player.id;
+    if (player.id === this.creatorId || !this.players.get(this.hostId)?.connected) this.hostId = player.id;
     this.touch();
     return player;
   }
@@ -396,6 +398,7 @@ export class Room {
       code: this.code,
       players: [...this.players.values()],
       hostId: this.hostId,
+      creatorId: this.creatorId,
       settings: this.settings,
       phase: this.phase,
       order: this.order,
@@ -416,6 +419,7 @@ export class Room {
     room.players = new Map(data.players.map((p) => [p.id, { ...p, connected: false }]));
     Object.assign(room, {
       hostId: data.hostId,
+      creatorId: data.creatorId ?? data.hostId,
       settings: data.settings,
       phase: data.phase,
       order: data.order,

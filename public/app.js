@@ -110,6 +110,7 @@ function leaveRoom() {
 async function boot() {
   mode = await detectMode();
   const s = session.get();
+  ui.welcomeBack = !!s && performance.getEntriesByType('navigation')[0]?.type === 'reload';
   if (mode === 'server') {
     net = new ServerTransport(callbacks());
     net.onOpen = () => {
@@ -144,7 +145,23 @@ function onMessage(msg) {
     case 'state':
       clockOffset = msg.state.serverNow - Date.now();
       state = msg.state;
+      if (state.phase === 'lobby') {
+        ui.previews = {};
+        ui.introSeen.clear();
+        ui.lastScene = null;
+        draft = { key: null, slots: [] };
+      }
+      if (ui.pendingRestart && state.phase === 'lobby' && state.you?.isHost) {
+        ui.pendingRestart = false;
+        send({ type: 'start' });
+        toast('New game started');
+        break;
+      }
       render();
+      if (ui.welcomeBack) {
+        ui.welcomeBack = false;
+        if (state.phase !== 'lobby') welcomeBack();
+      }
       break;
     case 'resume-failed':
       if (mode === 'p2p') net = null;
@@ -177,6 +194,36 @@ function onMessage(msg) {
   }
 }
 
+/** Restart the room's game from round 1 with the same players and countries (host only). */
+function restartGame(ask = true) {
+  if (!state?.you?.isHost) return;
+  const others = state.players.filter((p) => p.id !== state.you.id).length;
+  if (ask && !confirm(others ? 'Restart the game from round 1 for everyone in the room?' : 'Restart the game from round 1?')) return;
+  ui.pendingRestart = true;
+  send({ type: 'lobby' });
+}
+
+/** Shown after a page reload mid-game: carry on, or start over. */
+function welcomeBack() {
+  document.querySelector('.welcome')?.remove();
+  const me = myCountry() ? countryOf(myCountry()) : null;
+  const where = state.phase === 'final' ? 'Final results' : `Round ${state.round + 1} of ${state.totalRounds}`;
+  const close = () => el.remove();
+  const el = h('div', { class: 'modal welcome', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Game in progress' },
+    h('div', { class: 'modal-panel welcome-panel' },
+      h('div', { class: 'eyebrow' }, h('i', { class: 'live-dot' }), ` Mission in progress · Room ${state.code}`),
+      h('h2', {}, 'Welcome back'),
+      h('p', { class: 'muted' }, `${where}${me ? ` · leading ${me.name}` : ''}. Pick up where you left off, or start over.`),
+      h('div', { class: 'welcome-actions' },
+        h('button', { class: 'primary big', onclick: close }, 'Resume mission'),
+        state.you?.isHost
+          ? h('button', { class: 'accent', onclick: () => { close(); restartGame(false); } }, state.players.length > 1 ? 'Restart from round 1 (for everyone)' : 'Restart from round 1')
+          : null,
+        h('button', { class: 'ghost', onclick: () => { close(); if (isP2PHost() && state.players.length > 1 && !confirm('Close the room for everyone?')) return; if (mode === 'server') return send({ type: 'leave' }); if (!isP2PHost()) net?.send({ type: 'leave' }); net?.close(); net = null; session.clear(); state = null; setRoomInUrl(null); render(); } },
+          state.you?.isHost ? 'Close room and go home' : 'Leave and start a new game'))));
+  document.body.append(el);
+}
+
 let toastTimer;
 function toast(text, isErr = false) {
   $toast.textContent = text;
@@ -191,6 +238,7 @@ function toast(text, isErr = false) {
 const ui = {
   chain: 'battery', viewAs: 'US', homeChain: 0, supplyView: 'globe', group: 'All',
   introSeen: new Set(), opOpen: false, preview: null, previewKey: null, previews: {}, lastScene: null,
+  flow: { key: null, i: 0, shown: null, autoRivals: false }, showHand: false, welcomeBack: false, pendingRestart: false,
 };
 let homeTimer = null;
 let previewTimer = null;
@@ -242,6 +290,7 @@ function renderTopbar() {
   const me = state && myCountry() ? countryOf(myCountry()) : null;
   fill($topRight, ...[
     me && state.phase !== 'lobby' ? h('button', { class: 'ghost small-btn', onclick: () => briefing(me.id) }, icon('intel', 15), ' Briefing') : null,
+    state?.you?.isHost && state.phase !== 'lobby' ? h('button', { class: 'ghost small-btn', title: 'Restart the game from round 1', onclick: () => restartGame() }, '↻ Restart') : null,
     me ? h('span', { class: 'you-chip', style: `--cc:${me.color}` }, h('i', {}), me.name) : null,
     state ? h('button', { class: 'room-chip', title: 'Copy invite link', onclick: copyInvite }, state.code) : null,
     mode === 'p2p' ? h('span', { class: 'small muted', title: 'Peer-to-peer: the host’s browser runs the room' }, 'P2P') : null,
@@ -865,27 +914,105 @@ function matrixPanel() {
     h('p', { class: 'small muted' }, 'Payoffs: simulated change in overall score two rounds ahead, other countries holding course. Retaliation and trust carry over into later rounds.'));
 }
 
+// ---------- guided flow ----------
+/**
+ * One step on screen at a time: a step bar, the step's content and back/next buttons.
+ * steps: [{ id, label, icon, render, done, next }] where next (optional) replaces the default next button.
+ */
+function guided(key, steps, startAt = 0) {
+  if (ui.flow.key !== key) ui.flow = { key, i: startAt, shown: null, autoRivals: false };
+  const i = Math.max(0, Math.min(ui.flow.i, steps.length - 1));
+  const go = (k) => {
+    ui.flow.i = k;
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  ui.flowGo = (id) => go(Math.max(0, steps.findIndex((s) => s.id === id)));
+  const st = steps[i];
+  const enter = ui.flow.shown !== `${key}:${i}`;
+  ui.flow.shown = `${key}:${i}`;
+  const nav = h('nav', { class: 'flow-nav', 'aria-label': 'Steps' },
+    steps.map((s, k) => h('button', {
+      class: `flow-step${k === i ? ' now' : ''}${s.done || k < i ? ' done' : ''}`, 'aria-current': k === i ? 'step' : null,
+      onclick: () => go(k),
+    }, h('b', {}, s.done && k !== i ? '✓' : k + 1), h('span', {}, s.label))));
+  const nextStep = steps[i + 1];
+  const foot = h('div', { class: 'flow-foot' },
+    i > 0 ? h('button', { class: 'ghost', onclick: () => go(i - 1) }, `← ${steps[i - 1].label}`) : h('span'),
+    st.next !== undefined ? st.next : nextStep ? h('button', { class: 'primary', onclick: () => go(i + 1) }, `${nextStep.label} →`) : h('span'));
+  return [nav, h('div', { class: `flow-body${enter ? ' enter' : ''}` }, st.render()), foot];
+}
+
+/** Compact always-visible status: round, crisis, your four scores, rank and timer. */
+function missionBar(c, timer) {
+  const m = c ? state.world.metrics[c] : null;
+  const rows = c ? currentRatings() : [];
+  const rank = c ? rows.findIndex((x) => x.country === c) + 1 : 0;
+  const me = c ? countryOf(c) : null;
+  return h('div', { class: 'mission-bar', style: me ? `--cc:${me.color}` : '' },
+    h('div', { class: 'mb-event' },
+      h('span', { class: 'eyebrow' }, `Round ${state.round + 1} / ${state.totalRounds}`),
+      h('b', {}, state.event?.title ?? '')),
+    c ? h('div', { class: 'mb-metrics' }, ['prosperity', 'security', 'transparency', 'ethics'].map((k) =>
+      withTip(h('span', { class: 'mb-m' }, h('i', { class: 'mdot', style: `background:${METRIC_COLORS[k]}` }), h('small', {}, METRIC_LABELS[k]), h('b', { class: 'mono' }, m[k].toFixed(1))),
+        () => [h('strong', {}, METRIC_LABELS[k]), h('div', {}, `${m[k].toFixed(1)} of 100`)]))) : null,
+    c ? h('span', { class: 'mb-rank' }, h('small', {}, 'Rank'), h('b', {}, `#${rank}`), h('small', {}, `of ${rows.length}`)) : null,
+    c && state.myAgenda ? withTip(h('span', { class: `mb-agenda ${state.myAgenda.met ? 'met' : ''}` }, icon('target', 14), state.myAgenda.met ? 'Agenda on track' : 'Agenda not yet'), () => [h('strong', {}, 'Secret agenda'), h('div', {}, state.myAgenda.text)]) : null,
+    timer);
+}
+
 // ---------- decide ----------
 function renderDecide() {
   const c = myCountry();
   const timer = state.deadline ? h('div', { class: 'timer', id: 'timer' }, '') : null;
   queueMicrotask(tickTimer);
-  return h('div', { class: 'stack' },
-    h('div', { class: 'decide-top' },
-      intelCard(),
-      h('div', { class: 'panel stack' },
-        h('div', { class: 'spread' }, h('h3', {}, c ? `${countryOf(c).name} · scorecard` : 'World leaders'), timer),
-        c ? kpiRow(c, null) : leaderRoster(),
-        c && state.myAgenda ? h('div', { class: 'agenda-strip' }, icon('target', 15), h('span', {}, h('b', {}, 'Secret agenda: '), state.myAgenda.text), h('span', { class: `badge ${state.myAgenda.met ? '' : 'pending'}` }, state.myAgenda.met ? 'On track' : 'Not yet')) : null,
-        c ? h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)) : null,
-        c ? disruptionWatch() : null)),
-    c ? policyDesk(c) : h('div', { class: 'panel' }, h('p', {}, 'You’re observing. Pick a country in the lobby next game, or follow along here.')),
-    h('div', { class: 'grid-2' },
-      supplyPanel(null),
-      h('aside', { class: 'stack' },
-        c ? matrixPanel() : null,
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Leaders'), leaderRoster()),
-        state.you?.isHost ? h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'resolve' }) }, 'Resolve the round now (host)') : null)));
+  const locked = !!state.myDecision;
+  const key = `decide:${state.code}:${state.round}`;
+  if (ui.flow.key !== key) ui.showHand = false;
+  const leaders = () => h('div', { class: 'panel stack' }, h('h3', {}, 'Leaders'), leaderRoster(),
+    state.you?.isHost ? h('button', { class: 'ghost', style: 'width:100%', onclick: () => send({ type: 'resolve' }) }, 'Resolve the round now (host)') : null);
+  if (!c) {
+    return h('div', { class: 'stack flow' }, missionBar(null, timer), ...guided(key, [
+      { id: 'brief', label: 'Briefing', render: () => h('div', { class: 'flow-2' }, intelCard(), leaders()) },
+      { id: 'supply', label: 'Supply chains', render: () => supplyPanel(null) },
+    ]));
+  }
+  const steps = [
+    { id: 'brief', label: 'Briefing', done: true,
+      render: () => h('div', { class: 'flow-2' }, intelCard(),
+        h('div', { class: 'panel stack' },
+          disruptionWatch(),
+          h('details', { class: 'in-force-box' }, h('summary', {}, 'Policies in force'), policiesInForce(c)))),
+      next: h('div', { class: 'row' },
+        h('button', { class: 'ghost', onclick: () => ui.flowGo('supply') }, icon('globe', 15), ' Inspect my supply chain'),
+        h('button', { class: 'primary big', onclick: () => ui.flowGo('decide') }, 'Make the call →')) },
+    { id: 'supply', label: 'Supply chain', render: () => supplyPanel(null),
+      next: h('button', { class: 'primary big', onclick: () => ui.flowGo('decide') }, 'Make the call →') },
+    { id: 'decide', label: 'Make the call', done: locked, render: () => policyDesk(c),
+      next: locked
+        ? h('button', { class: 'primary', onclick: () => ui.flowGo('rivals') }, 'Watch your rivals →')
+        : h('button', { class: 'primary big lock-btn', onclick: () => {
+            const max = state.actionsPerRound;
+            if (draft.slots.length < max) return toast(`Pick a response first (${draft.slots.length}/${max} policies chosen)`, true);
+            send({ type: 'submit', actions: draft.slots });
+          } }, icon('check', 16), ' Lock it in') },
+    { id: 'rivals', label: 'Rivals', done: locked,
+      render: () => h('div', { class: 'flow-2' }, matrixPanel() ?? h('div'),
+        h('div', { class: 'stack' },
+          h('div', { class: `panel waiting ${locked ? 'ok' : ''}` },
+            locked
+              ? [h('b', {}, 'Your call is locked in.'), h('span', { class: 'small muted' }, ` Waiting for ${state.countries.filter((x) => x.control === 'human' && !x.locked).length} human leader(s). Virtual leaders decide when the round resolves.`)]
+              : [h('b', {}, 'You haven’t locked in yet.'), ' ', h('button', { class: 'linkish', onclick: () => ui.flowGo('decide') }, 'Make the call')]),
+          leaders())),
+      next: locked ? h('span', { class: 'small muted' }, 'Results appear when every leader is in.') : h('button', { class: 'primary', onclick: () => ui.flowGo('decide') }, '← Make the call') },
+  ];
+  // Locking in moves you on to watch your rivals (once per round).
+  if (ui.flow.key !== key) ui.flow = { key, i: locked ? 3 : 0, shown: null, autoRivals: locked };
+  else if (locked && !ui.flow.autoRivals) {
+    ui.flow.autoRivals = true;
+    ui.flow.i = 3;
+  }
+  return h('div', { class: 'stack flow' }, missionBar(c, timer), ...guided(key, steps));
 }
 
 /** Everything currently broken or risky in your own supply, most severe first. */
@@ -1016,14 +1143,14 @@ function policyDesk(c) {
     const scores = dilemma.options.map((o, i) => ui.previews[`dl:${key}:${i}`]?.deltas?.score);
     const best = scores.every((x) => x != null) ? scores.indexOf(Math.max(...scores)) : -1;
     fill(dilemmaBox,
-      h('div', { class: 'dl-head' }, h('div', { class: 'eyebrow' }, icon('target', 14), ' The dilemma · pick a response or build your own below'), h('h2', {}, dilemma.q)),
+      h('div', { class: 'dl-head' }, h('div', { class: 'eyebrow' }, icon('target', 14), ' The dilemma · pick one response, then lock it in'), h('h2', {}, dilemma.q)),
       h('div', { class: 'dl-opts' }, dilemma.options.map((o, i) => {
         const pv = ui.previews[`dl:${key}:${i}`];
         const acts = optActions(o);
         const chosen = same(draft.slots, acts);
         return h('button', {
           class: `dl-card${chosen ? ' chosen' : ''}`, 'data-tilt': '',
-          onclick: () => { draft.slots.splice(0, draft.slots.length, ...acts.map((x) => ({ ...x }))); redraw(); requestPreview(); },
+          onclick: () => { draft.slots.splice(0, draft.slots.length, ...acts.map((x) => ({ ...x }))); ui.showHand = false; redraw(); requestPreview(); },
         },
         h('div', { class: 'dl-top' }, h('span', { class: 'dl-tag' }, o.tag), i === best ? h('span', { class: 'dl-best' }, 'Best projected') : null),
         h('b', { class: 'dl-label' }, o.label),
@@ -1075,12 +1202,10 @@ function policyDesk(c) {
       })));
     const pendingOp = locked?.ops?.find((x) => x.score == null);
     paintDilemma();
-    const stepNow = locked ? 3 : draft.slots.length >= max ? 2 : 1;
-    const coach = h('ol', { class: 'coach' },
-      [['Read the briefing', 'done'], [`Make the call (${Math.min(draft.slots.length, max)}/${max})`, stepNow === 1 ? 'now' : 'done'], [locked ? 'Locked in' : 'Lock it in', locked ? 'done' : stepNow === 2 ? 'now' : '']]
-        .map(([label, cls], i) => h('li', { class: cls }, h('b', {}, i + 1), label)));
+    const showHand = !locked && (ui.showHand || !dilemma);
+    const handToggle = locked || !dilemma ? null : h('button', { class: `hand-toggle${showHand ? ' on' : ''}`, 'aria-expanded': String(showHand), onclick: () => { ui.showHand = !ui.showHand; redraw(); } },
+      icon('doc', 15), showHand ? ' Hide the policy cards' : ` Build your own plan from ${state.static.actions.length} policy cards`, h('span', { class: 'caret' }, showHand ? '▴' : '▾'));
     return [
-      coach,
       dilemmaBox,
       h('div', { class: 'desk-grid' },
         h('div', { class: 'stack' },
@@ -1091,11 +1216,12 @@ function policyDesk(c) {
                 h('b', {}, pendingOp ? 'Operation pending' : `Locked in by ${locked.lockedBy}`),
                 pendingOp
                   ? h('button', { class: 'primary', onclick: () => { ui.opOpen = false; maybeRunOp(); } }, 'Run operation')
-                  : h('button', { class: 'link', onclick: () => { draft.slots = locked.actions.map((x) => ({ ...x })); send({ type: 'unsubmit' }); } }, 'Change'))
-            : h('button', { class: 'primary', style: 'width:100%', disabled: draft.slots.length < max, onclick: () => send({ type: 'submit', actions: draft.slots }) },
-                draft.slots.length < max ? `Choose ${max - draft.slots.length} more` : 'Enact these policies')),
+                  : h('button', { class: 'link', onclick: () => { draft.slots = locked.actions.map((x) => ({ ...x })); ui.flow.autoRivals = false; send({ type: 'unsubmit' }); } }, 'Change'))
+            : h('div', { class: `ready-hint ${draft.slots.length >= max ? 'ok' : ''}` },
+                draft.slots.length >= max ? '✓ Ready. Lock it in from the bar below.' : `Pick a response above, or choose ${max - draft.slots.length} more policy card${max - draft.slots.length > 1 ? 's' : ''}.`)),
         previewBox),
-      hand,
+      handToggle,
+      showHand ? hand : null,
     ];
   };
   redraw();
@@ -1180,30 +1306,38 @@ function renderResolve() {
 
   const adj = r.adjustments.filter((a) => !a.reason.endsWith('(cost)'));
   const prevRanks = previousRanks();
-  return h('div', { class: 'stack' },
-    h('div', { class: 'panel resolve-head' },
-      h('div', {}, h('div', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('h1', {}, e.title)),
-      state.you?.isHost
-        ? h('button', { class: 'accent', onclick: () => send({ type: 'next' }) }, last ? 'See final results →' : 'Next crisis →')
-        : h('span', { class: 'muted small' }, 'Waiting for the host to continue…')),
-    c ? standingHero(c, prevRanks) : null,
-    medalsRow(r),
-    c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null,
-    h('div', { class: 'grid-2' },
-      h('section', { class: 'stack' },
+  const nextBtn = () => state.you?.isHost
+    ? h('button', { class: 'accent big', onclick: () => send({ type: 'next' }) }, last ? 'See final results →' : 'Next crisis →')
+    : h('span', { class: 'muted small' }, 'Waiting for the host to continue…');
+  const minds = [...(r.deliberations?.length ? [h('div', { class: 'panel stack' },
+    h('div', {}, h('div', { class: 'eyebrow' }, icon('dice', 14), ' Inside the virtual leaders’ heads'), h('h3', {}, 'Monte Carlo deliberations')),
+    h('p', { class: 'small muted' }, 'Each virtual leader simulated its shortlisted plans across many futures (rivals’ likely moves, tit-for-tat retaliation, enforcement luck), then chose with odds rising with the payoff its persona expects.'),
+    h('div', { class: 'delib-grid' }, r.deliberations.map(deliberationCard)))] : []), ...profile];
+  const steps = [
+    { id: 'results', label: 'Your result',
+      render: () => h('div', { class: 'stack' },
+        c ? standingHero(c, prevRanks) : null,
+        medalsRow(r),
+        c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name}: how your scores moved`), kpiRow(c, r.before)) : null) },
+    { id: 'world', label: 'What happened',
+      render: () => h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'What every country did'), feed),
-        r.deliberations?.length ? h('div', { class: 'panel stack' },
-          h('div', {}, h('div', { class: 'eyebrow' }, icon('dice', 14), ' Inside the virtual leaders’ heads'), h('h3', {}, 'Monte Carlo deliberations')),
-          h('p', { class: 'small muted' }, 'Each virtual leader simulated its shortlisted plans across many futures (rivals’ likely moves, tit-for-tat retaliation, enforcement luck), then chose with odds rising with the payoff its persona expects.'),
-          h('div', { class: 'delib-grid' }, r.deliberations.map(deliberationCard))) : null,
-        ...profile,
-        adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout from the crisis'),
-          h('ul', { class: 'fallout' }, adj.map((a) => h('li', { class: a.delta < 0 ? 'down' : 'up' },
-            chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : null,
-        supplyPanel(r.statusBefore)),
-      h('aside', { class: 'stack' },
-        ops,
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks)))));
+        h('div', { class: 'stack' },
+          ops,
+          adj.length ? h('div', { class: 'panel stack' }, h('h3', {}, 'Fallout from the crisis'),
+            h('ul', { class: 'fallout' }, adj.map((a) => h('li', { class: a.delta < 0 ? 'down' : 'up' },
+              chip(countryOf(a.country)), ` ${a.reason}: ${METRIC_LABELS[a.metric]} ${fmt(a.delta)}`)))) : h('div', { class: 'panel muted small' }, 'No extra fallout this round.'))) },
+    minds.length ? { id: 'minds', label: 'Rivals’ thinking', render: () => h('div', { class: 'stack' }, ...minds) } : null,
+    { id: 'board', label: 'Leaderboard',
+      render: () => h('div', { class: 'flow-2 wide-left' }, supplyPanel(r.statusBefore),
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership rating so far'), ratingTable(true, prevRanks))),
+      next: nextBtn() },
+  ].filter(Boolean);
+  return h('div', { class: 'stack flow' },
+    h('div', { class: 'mission-bar resolve-bar' },
+      h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, `Round ${state.round + 1} of ${state.totalRounds} · debrief`), h('b', {}, e.title)),
+      nextBtn()),
+    ...guided(`resolve:${state.code}:${state.round}`, steps));
 }
 
 /** Rank of every country before this round's results (null in round 1). */
@@ -1299,47 +1433,59 @@ function renderFinal() {
   const comp = (label, v, w) => h('div', { class: 'comp' }, h('span', { class: 'muted small' }, `${label}${w ? ` · ${Math.round(w * 100)}%` : ''}`), h('b', { class: 'mono' }, fmt(v)));
   const o = f.outcome;
 
-  return h('div', { class: 'stack' },
-    h('section', { class: 'winner', style: `--cc:${wc.color}` },
-      h('div', { class: 'winner-main' },
-        avatar(wc, wc.leader?.name, 'xl'),
-        h('div', {},
-          h('div', { class: 'eyebrow' }, icon('trophy', 14), ' Leader of the game'),
-          h('h1', {}, wc.leader?.name ?? wc.name),
-          h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
-          h('div', { class: 'comps' },
-            comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
-            comp('Efficiency', win.efficiency, f.weights.efficiency), comp('Agenda', win.agenda, 0),
-            h('div', { class: 'comp total' }, h('span', { class: 'muted small' }, 'Leadership rating'), h('b', { class: 'mono' }, fmt(win.total)))))),
-      h('div', { class: 'outcome' },
-        h('div', { class: 'eyebrow' }, icon('globe', 14), ' How the world ended up'),
-        h('h2', {}, o.title), h('p', {}, o.text),
-        h('div', { class: 'outcome-stats small' },
-          h('span', {}, `Avg transparency ${o.stats.transparency}`), h('span', {}, `Avg ethics ${o.stats.ethics}`),
-          h('span', {}, `Avg security ${o.stats.security}`), h('span', {}, `Trade barriers ${o.stats.barriers}`)))),
-    h('div', { class: 'grid-2' },
-      h('section', { class: 'stack' },
+  const again = () => h('div', { class: 'row' },
+    state.you?.isHost
+      ? h('button', { class: 'accent', onclick: () => restartGame(false) }, '↻ Play again')
+      : h('span', { class: 'muted small' }, 'The host can start another game.'),
+    state.you?.isHost ? h('button', { class: 'ghost', onclick: () => send({ type: 'lobby' }) }, 'Back to lobby') : null,
+    h('button', { class: 'ghost', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room'));
+  const steps = [
+    { id: 'winner', label: 'The winner',
+      render: () => h('div', { class: 'stack' },
+        h('section', { class: 'winner', style: `--cc:${wc.color}` },
+          h('div', { class: 'winner-main' },
+            avatar(wc, wc.leader?.name, 'xl'),
+            h('div', {},
+              h('div', { class: 'eyebrow' }, icon('trophy', 14), ' Leader of the game'),
+              h('h1', {}, wc.leader?.name ?? wc.name),
+              h('div', { class: 'muted' }, `${wc.name}${win.players.length ? ` · led by ${win.players.join(', ')}` : ' · virtual leader'}`),
+              h('div', { class: 'comps' },
+                comp('Short term', win.short, f.weights.short), comp('Long term', win.long, f.weights.long),
+                comp('Efficiency', win.efficiency, f.weights.efficiency), comp('Agenda', win.agenda, 0),
+                h('div', { class: 'comp total' }, h('span', { class: 'muted small' }, 'Leadership rating'), h('b', { class: 'mono' }, fmt(win.total)))))),
+          h('div', { class: 'outcome' },
+            h('div', { class: 'eyebrow' }, icon('globe', 14), ' How the world ended up'),
+            h('h2', {}, o.title), h('p', {}, o.text),
+            h('div', { class: 'outcome-stats small' },
+              h('span', {}, `Avg transparency ${o.stats.transparency}`), h('span', {}, `Avg ethics ${o.stats.ethics}`),
+              h('span', {}, `Avg security ${o.stats.security}`), h('span', {}, `Trade barriers ${o.stats.barriers}`)))),
+        c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name} over the game`), kpiRow(c, start)) : null) },
+    { id: 'ratings', label: 'Ratings',
+      render: () => h('div', { class: 'flow-2' },
         h('div', { class: 'panel stack' }, h('h3', {}, 'Leadership ratings'), ratingTable(false),
           h('p', { class: 'small muted' }, 'Short term: average change in Prosperity and Supply security across rounds. Long term: progress in Transparency, Ethics, Resilience and Prosperity as a share of the room each had to improve. Efficiency: overall improvement per unit of policy cost.')),
-        h('div', { class: 'panel stack' },
-          h('div', {}, h('div', { class: 'eyebrow' }, icon('matrix', 14), ' Game theory read-out'), h('h3', {}, 'How each leader played the repeated game')),
-          h('div', { class: 'strat-grid' }, state.countries.map((cc) => {
-            const sp = f.strategies[cc.id];
-            const ag = f.agendas[cc.id];
-            return h('div', { class: 'strat', style: `--cc:${cc.color}` },
-              h('div', { class: 'row' }, avatar(cc, cc.leader?.name, 'xs'), h('b', {}, cc.short), h('span', { class: `badge ${sp.id === 'aggressor' ? 'warn' : sp.id === 'titfortat' ? '' : 'cat'}` }, sp.label)),
-              h('div', { class: 'small' }, sp.text),
-              h('div', { class: 'small muted mono' }, `${sp.firstStrikes} first strikes · ${sp.retaliations} retaliations · ${sp.friendly} cooperative moves`),
-              ag ? h('div', { class: `small agenda-line ${ag.met ? 'met' : 'missed'}` }, icon(ag.met ? 'check' : 'target', 13), ` Agenda: ${ag.text}`) : null);
-          }))),
-        h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Overall score change since the start, by round', zeroLine: true })),
-        h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable())),
-      h('aside', { class: 'stack' },
-        c ? h('div', { class: 'panel stack' }, h('h3', {}, `${countryOf(c).name} over the game`), kpiRow(c, start)) : null,
-        state.you?.isHost
-          ? h('button', { class: 'accent', style: 'width:100%', onclick: () => send({ type: 'lobby' }) }, 'Back to lobby (play again)')
-          : h('p', { class: 'muted small' }, 'The host can start another game.'),
-        h('button', { class: 'ghost', style: 'width:100%', onclick: leaveRoom }, isP2PHost() ? 'Close room' : 'Leave room'))));
+        h('div', { class: 'panel stack' }, h('h3', {}, 'Final scores'), finalTable())) },
+    { id: 'race', label: 'Score race',
+      render: () => h('div', { class: 'panel' }, lineChart({ series, xLabels: hist.map((x) => (x.round ? `R${x.round}` : 'Start')), yLabel: 'Overall score change since the start, by round', zeroLine: true })) },
+    { id: 'play', label: 'How they played',
+      render: () => h('div', { class: 'panel stack' },
+        h('div', {}, h('div', { class: 'eyebrow' }, icon('matrix', 14), ' Game theory read-out'), h('h3', {}, 'How each leader played the repeated game')),
+        h('div', { class: 'strat-grid' }, state.countries.map((cc) => {
+          const sp = f.strategies[cc.id];
+          const ag = f.agendas[cc.id];
+          return h('div', { class: 'strat', style: `--cc:${cc.color}` },
+            h('div', { class: 'row' }, avatar(cc, cc.leader?.name, 'xs'), h('b', {}, cc.short), h('span', { class: `badge ${sp.id === 'aggressor' ? 'warn' : sp.id === 'titfortat' ? '' : 'cat'}` }, sp.label)),
+            h('div', { class: 'small' }, sp.text),
+            h('div', { class: 'small muted mono' }, `${sp.firstStrikes} first strikes · ${sp.retaliations} retaliations · ${sp.friendly} cooperative moves`),
+            ag ? h('div', { class: `small agenda-line ${ag.met ? 'met' : 'missed'}` }, icon(ag.met ? 'check' : 'target', 13), ` Agenda: ${ag.text}`) : null);
+        }))),
+      next: again() },
+  ];
+  return h('div', { class: 'stack flow' },
+    h('div', { class: 'mission-bar resolve-bar' },
+      h('div', { class: 'mb-event' }, h('span', { class: 'eyebrow' }, 'Final assessment'), h('b', {}, `${wc.leader?.name ?? wc.name} wins`)),
+      again()),
+    ...guided(`final:${state.code}`, steps));
 }
 
 function finalTable() {
